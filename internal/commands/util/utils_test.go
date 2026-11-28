@@ -2,14 +2,18 @@ package util
 
 import (
 	"archive/zip"
+	"bytes"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/checkmarx/ast-cli/internal/params"
 	"github.com/checkmarx/ast-cli/internal/wrappers/mock"
 	"github.com/checkmarx/ast-cli/internal/wrappers/utils"
+	"github.com/spf13/viper"
 	"gotest.tools/assert"
 )
 
@@ -318,20 +322,51 @@ func TestIsDirOrSymLinkToDir_DanglingSymlinkIsQuiet(t *testing.T) {
 	fileInfo, err := os.Lstat(linkPath)
 	assert.NilError(t, err)
 
-	old := os.Stdout
 	r, w, err := os.Pipe()
 	assert.NilError(t, err)
+	old := os.Stdout
 	os.Stdout = w
+	defer func() {
+		os.Stdout = old
+		_ = w.Close()
+		_ = r.Close()
+	}()
 
 	isDir := IsDirOrSymLinkToDir(parent, fileInfo)
 	assert.NilError(t, w.Close())
-	os.Stdout = old
 
 	out, err := io.ReadAll(r)
 	assert.NilError(t, err)
 	assert.Assert(t, !isDir, "Dangling symlink should not be treated as a directory")
-	assert.Assert(t, !strings.Contains(string(out), "Error getting target info"),
-		"dangling symlink should stay quiet, got %q", out)
+	assert.Equal(t, string(out), "", "dangling symlink should stay quiet")
+}
+
+// TestIsDirOrSymLinkToDir_DanglingSymlinkVerboseLog checks that the missing
+// target is still reported when verbose logging is enabled.
+func TestIsDirOrSymLinkToDir_DanglingSymlinkVerboseLog(t *testing.T) {
+	parent := t.TempDir()
+	linkPath := filepath.Join(parent, "testalias")
+	err := os.Symlink("../jiti/bin/jiti.js", linkPath)
+	if err != nil {
+		t.Skip("Symlinks not available on this system")
+	}
+
+	fileInfo, err := os.Lstat(linkPath)
+	assert.NilError(t, err)
+
+	var logs bytes.Buffer
+	oldOutput := log.Writer()
+	oldDebug := viper.GetBool(params.DebugFlag)
+	log.SetOutput(&logs)
+	viper.Set(params.DebugFlag, true)
+	defer func() {
+		log.SetOutput(oldOutput)
+		viper.Set(params.DebugFlag, oldDebug)
+	}()
+
+	assert.Assert(t, !IsDirOrSymLinkToDir(parent, fileInfo))
+	assert.Assert(t, strings.Contains(logs.String(), "Error getting target info"),
+		"verbose log should report the missing target, got %q", logs.String())
 }
 
 // TestIsGitURL_Extended tests more Git URL variations
