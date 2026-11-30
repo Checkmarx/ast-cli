@@ -580,7 +580,7 @@ func TestRunGetResultsByScanIdPDFFormatWithContainers(t *testing.T) {
 
 func TestRunGetResultsByScanIdWrongFormat(t *testing.T) {
 	err := execCmdNotNilAssertion(t, "results", "show", "--scan-id", "MOCK", "--report-format", "invalidFormat")
-	assert.Assert(t, strings.HasPrefix(err.Error(), "bad report format invalidFormat"), "Wrong expected error message: %s", err.Error())
+	assert.Assert(t, strings.HasPrefix(err.Error(), "Invalid report format"), "Wrong expected error message: %s", err.Error())
 }
 
 func TestRunGetResultsByScanIdWithWrongFilterFormat(t *testing.T) {
