@@ -1138,6 +1138,10 @@ func runGetResultCommand(
 			return errors.Errorf("%s: Please provide a scan ID", failedListingResults)
 		}
 
+		if err := printer.ValidateReportFormats(format); err != nil {
+			return err
+		}
+
 		resultsParams, err := getFilters(cmd)
 		if err != nil {
 			return errors.Wrapf(err, "%s", failedListingResults)

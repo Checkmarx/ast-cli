@@ -62,6 +62,32 @@ func IsFormat(val, format string) bool {
 	return strings.EqualFold(val, format)
 }
 
+// supportedReportFormats lists every --report-format value; FormatIndentedJSON is kept for existing callers.
+var supportedReportFormats = []string{
+	FormatSummary, FormatSummaryConsole, FormatSummaryJSON, FormatSarif, FormatGLSast, FormatGLSca,
+	FormatJSON, FormatJSONv2, FormatSonar, FormatSummaryMarkdown, FormatPDF, FormatSbom, FormatIndentedJSON,
+}
+
+// ValidateReportFormats checks comma-separated --report-format values before any API call, matching CreateScanReport.
+func ValidateReportFormats(value string) error {
+	for _, format := range strings.Split(value, ",") {
+		if !isSupportedReportFormat(format) {
+			return errors.Errorf("Invalid report format %s. Supported formats are: %s",
+				format, strings.Join(supportedReportFormats, ", "))
+		}
+	}
+	return nil
+}
+
+func isSupportedReportFormat(format string) bool {
+	for _, supported := range supportedReportFormats {
+		if IsFormat(format, supported) {
+			return true
+		}
+	}
+	return false
+}
+
 type entity struct {
 	Properties []property
 }
