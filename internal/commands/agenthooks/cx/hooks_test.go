@@ -629,7 +629,7 @@ func TestLogRemediationTelemetry(t *testing.T) {
 
 	t.Run("nil_wrapper_noop", func(t *testing.T) {
 		telemetryWrapper = nil
-		logRemediationTelemetry("Claude", "SCA", "High", "s1", "") // must not panic
+		logRemediationTelemetry("Claude", "SCA", "High", "s1", "", "guidance") // must not panic
 	})
 
 	t.Run("sends_payload", func(t *testing.T) {
@@ -637,7 +637,7 @@ func TestLogRemediationTelemetry(t *testing.T) {
 		telemetryWrapper = tel
 		const ruleID = "1027"
 		hooktelemetry.SetRemediationFindings([]string{ruleID, ruleID}, 2)
-		logRemediationTelemetry("Cursor", "Asca", "Critical", "sess-9", "")
+		logRemediationTelemetry("Cursor", "Asca", "Critical", "sess-9", "", "guidance")
 		if len(tel.calls) != 1 {
 			t.Fatalf("got %d calls, want 1", len(tel.calls))
 		}
@@ -664,7 +664,7 @@ func TestLogRemediationTelemetry(t *testing.T) {
 	t.Run("send_error_fail_open", func(t *testing.T) {
 		tel := &recordingTelemetry{err: os.ErrPermission}
 		telemetryWrapper = tel
-		logRemediationTelemetry("Claude", "SCA", "High", "s2", "") // must not panic
+		logRemediationTelemetry("Claude", "SCA", "High", "s2", "", "guidance") // must not panic
 		if len(tel.calls) != 1 {
 			t.Fatalf("got %d calls, want 1", len(tel.calls))
 		}
@@ -866,7 +866,7 @@ func TestLogRemediationTelemetry_NilWrapper_NoOp(t *testing.T) {
 
 	telemetryWrapper = nil
 	assert.NotPanics(t, func() {
-		logRemediationTelemetry("Claude", "SCA", "finding", "remediation", "")
+		logRemediationTelemetry("Claude", "SCA", "finding", "remediation", "", "guidance")
 	})
 }
 
@@ -876,7 +876,7 @@ func TestLogRemediationTelemetry_WithWrapper_Sends(t *testing.T) {
 
 	telemetryWrapper = mock.TelemetryMockWrapper{}
 	assert.NotPanics(t, func() {
-		logRemediationTelemetry("Claude", "SCA", "finding", "remediation", "")
+		logRemediationTelemetry("Claude", "SCA", "finding", "remediation", "", "guidance")
 	})
 }
 
@@ -971,4 +971,20 @@ func TestCodexApplyPatch_KICSFinding_DeniesEndToEnd(t *testing.T) {
 	out := readStdout()
 	assert.Contains(t, out, `"permissionDecision":"deny"`)
 	assert.Contains(t, out, "KICS")
+}
+
+func TestLogRemediationTelemetry_MissingGuidance(t *testing.T) {
+	resetHookGlobals(t)
+	tel := &recordingTelemetry{}
+	telemetryWrapper = tel
+	hooktelemetry.SetRemediationFindings([]string{"rule-id"}, 1)
+	logRemediationTelemetry("Copilot", "Asca", "High", "session", "", "")
+	if len(tel.calls) != 1 {
+		t.Fatalf("got %d events, want 1", len(tel.calls))
+	}
+	event := tel.calls[0]
+	if event.Status != "failure" || event.TotalCount != 0 ||
+		(*event.EventAttributes)["reasonCode"] != "remediation_instructions_missing" {
+		t.Fatalf("unexpected remediation failure: %+v", event)
+	}
 }

@@ -60,6 +60,7 @@ func ScanFileEdit(ev *agenthooks.FileEditEvent, svc *Scanner, telemetryWrapper w
 	ignoreFilePath := existingIgnoreFilePath(ev.WorkDir)
 	newResults, err := svc.scan(ev.FilePath, newContent, ignoreFilePath)
 	if err != nil {
+		hooktelemetry.LogScanFailure(telemetryWrapper, agent, "Secrets", ev.SessionID, ev.WorkDir, err)
 		logger.PrintfIfVerbose("secrets guardrail: scan of proposed content failed, failing open: %v", err)
 		return false, "", "", ""
 	}
@@ -71,6 +72,7 @@ func ScanFileEdit(ev *agenthooks.FileEditEvent, svc *Scanner, telemetryWrapper w
 	if originalContent != "" {
 		origResults, origErr := svc.scan(ev.FilePath, originalContent, ignoreFilePath)
 		if origErr != nil {
+			hooktelemetry.LogScanFailure(telemetryWrapper, agent, "Secrets", ev.SessionID, ev.WorkDir, origErr)
 			logger.PrintfIfVerbose("secrets guardrail: scan of original content failed, failing open: %v", origErr)
 			return false, "", "", ""
 		}

@@ -85,6 +85,7 @@ func ScanFileEdit(ev *agenthooks.FileEditEvent, svc *Scanner, telemetryWrapper w
 	// Stage and scan the proposed (new) content
 	stagedNew, cleanupNew, err := stageForScan(ev.FilePath, newContent, ev.SessionID)
 	if err != nil {
+		hooktelemetry.LogScanFailure(telemetryWrapper, agent, "IaC", ev.SessionID, ev.WorkDir, err)
 		return false, "", "", skippedNote(ev.FilePath, err), ""
 	}
 	defer cleanupNew()
@@ -94,6 +95,7 @@ func ScanFileEdit(ev *agenthooks.FileEditEvent, svc *Scanner, telemetryWrapper w
 	if err != nil {
 		// Fail open: Docker unavailable, image pull failure, feature flag disabled, etc.
 		logger.PrintfIfVerbose("kics guardrail: scan of proposed content failed, failing open: %v", err)
+		hooktelemetry.LogScanFailure(telemetryWrapper, agent, "IaC", ev.SessionID, ev.WorkDir, err)
 		return false, "", "", skippedNote(ev.FilePath, err), ""
 	}
 	if len(newResults) == 0 {
@@ -117,6 +119,7 @@ func ScanFileEdit(ev *agenthooks.FileEditEvent, svc *Scanner, telemetryWrapper w
 	// Delta: scan original content and find only newly introduced findings
 	stagedOrig, cleanupOrig, err := stageForScan(ev.FilePath, originalContent, ev.SessionID)
 	if err != nil {
+		hooktelemetry.LogScanFailure(telemetryWrapper, agent, "IaC", ev.SessionID, ev.WorkDir, err)
 		return false, "", "", skippedNote(ev.FilePath, err), ""
 	}
 	defer cleanupOrig()
@@ -125,6 +128,7 @@ func ScanFileEdit(ev *agenthooks.FileEditEvent, svc *Scanner, telemetryWrapper w
 	if err != nil {
 		// Fail open on original scan error
 		logger.PrintfIfVerbose("kics guardrail: scan of original content failed, failing open: %v", err)
+		hooktelemetry.LogScanFailure(telemetryWrapper, agent, "IaC", ev.SessionID, ev.WorkDir, err)
 		return false, "", "", skippedNote(ev.FilePath, err), ""
 	}
 

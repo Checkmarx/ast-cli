@@ -5,7 +5,10 @@
 package hooktelemetry
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"net"
 	"os"
 	"regexp"
 	"strings"
@@ -13,8 +16,11 @@ import (
 
 	gogit "github.com/go-git/go-git/v5"
 	"github.com/spf13/viper"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/hostenv"
+	errorconstants "github.com/checkmarx/ast-cli/internal/constants/errors"
 	"github.com/checkmarx/ast-cli/internal/params"
 	"github.com/checkmarx/ast-cli/internal/wrappers"
 )
@@ -22,6 +28,8 @@ import (
 const (
 	// StatusSuccess is the status sent for an event whose operation completed.
 	StatusSuccess = "success"
+	// StatusFailure is the status of an operation that could not complete.
+	StatusFailure = "failure"
 	// EngineOSS identifies dependency scan, remediation, and ignore events.
 	EngineOSS = "oss"
 	// RemediationModeSelfHealing marks a remediation driven by a hook deny (the agent fixes its own edit).
@@ -120,6 +128,40 @@ func Enrich(data *wrappers.DataForAITelemetry, workDir string) {
 	if data.Status == "" {
 		data.Status = StatusSuccess
 	}
+}
+
+// LogScanFailure reports an attempted scan that did not produce results. V2 scan events can
+// carry a failure status without a finding count or severity.
+func LogScanFailure(telemetry wrappers.TelemetryWrapper, agent, engine, sessionID, workDir string, err error) {
+	if telemetry == nil || err == nil {
+		return
+	}
+	// Realtime services represent tenant feature switches and missing licenses as errors.
+	// These represent skipped scans in the hook.
+	if strings.Contains(err.Error(), errorconstants.RealtimeEngineNotAvailable) ||
+		strings.Contains(err.Error(), errorconstants.ErrMissingAIFeatureLicense) {
+		return
+	}
+	reason := "scanner_error"
+	var networkError net.Error
+	if errors.Is(err, context.DeadlineExceeded) || status.Code(err) == codes.DeadlineExceeded ||
+		(errors.As(err, &networkError) && networkError.Timeout()) {
+		reason = "scanner_timeout"
+	}
+	attrs := wrappers.EventAttributes{"reasonCode": reason}
+	if sessionID != "" {
+		attrs["aiAgentSessionId"] = sessionID
+	}
+	data := &wrappers.DataForAITelemetry{
+		Type: "hooks-detect", SubType: "scan", APIVersion: "v2",
+		AIProvider: agent, Agent: hostenv.TelemetryAgent(agent),
+		Engine: engine, ScanType: strings.ToLower(engine),
+		Status: StatusFailure, StatusResult: "Scanner did not complete.",
+		UniqueID: wrappers.GetUniqueID(), AiAgentSessionId: sessionID,
+		EventAttributes: &attrs,
+	}
+	Enrich(data, workDir)
+	_ = telemetry.SendAIDataToLog(data)
 }
 
 // ScanSeveritySummary returns the highest detected severity and the counts for statusResult.

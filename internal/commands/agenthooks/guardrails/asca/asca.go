@@ -1,6 +1,7 @@
 package asca
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -82,16 +83,18 @@ func ScanFileEdit(ev *agenthooks.FileEditEvent, telemetryWrapper wrappers.Teleme
 	// Stage and scan the proposed (new) content
 	stagedNew, cleanupNew, err := stageForScan(ev.FilePath, newContent, ev.SessionID, ev.Agent)
 	if err != nil {
+		hooktelemetry.LogScanFailure(telemetryWrapper, agent, "Asca", ev.SessionID, ev.WorkDir, err)
 		return false, "", "", ""
 	}
 	defer cleanupNew()
 
 	ascaParams.FilePath = stagedNew
 	newResult, err := services.CreateASCAScanRequest(ascaParams, wrapperParams)
-	if err != nil || newResult == nil {
-		return false, "", "", ""
+	if err == nil && (newResult == nil || newResult.Error != nil) {
+		err = errors.New("ASCA did not return successful results")
 	}
-	if newResult.Error != nil {
+	if err != nil {
+		hooktelemetry.LogScanFailure(telemetryWrapper, agent, "Asca", ev.SessionID, ev.WorkDir, err)
 		return false, "", "", ""
 	}
 	if len(newResult.ScanDetails) == 0 {
@@ -104,7 +107,8 @@ func ScanFileEdit(ev *agenthooks.FileEditEvent, telemetryWrapper wrappers.Teleme
 		var err error
 		newFindings, err = deltaFindings(ev, originalContent, ascaParams, wrapperParams, newResult.ScanDetails)
 		if err != nil {
-			newFindings = nil
+			hooktelemetry.LogScanFailure(telemetryWrapper, agent, "Asca", ev.SessionID, ev.WorkDir, err)
+			return false, "", "", ""
 		}
 	}
 	// Telemetry reports what was DETECTED; the threshold only decides what is denied.

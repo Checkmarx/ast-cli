@@ -25,6 +25,7 @@ func (s *Scanner) CheckBashInstall(command, workDir, agent, sessionID string) (f
 	for _, req := range ParseInstall(command) {
 		mal, vuln, err := s.scanRequest(req, workDir)
 		if err != nil {
+			hooktelemetry.LogScanFailure(s.Telemetry, agent, hooktelemetry.EngineOSS, sessionID, workDir, err)
 			continue
 		}
 		s.logScan(agent, sessionID, workDir, mal, vuln)
@@ -68,6 +69,7 @@ func (s *Scanner) CheckManifestEdit(filePath string, afterContent []byte, workDi
 	}
 	mal, vuln, err := s.ScanPackages(format, added)
 	if err != nil {
+		hooktelemetry.LogScanFailure(s.Telemetry, agent, hooktelemetry.EngineOSS, sessionID, workDir, err)
 		return "", "", ""
 	}
 	s.logScan(agent, sessionID, workDir, mal, vuln)

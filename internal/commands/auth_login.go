@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/MakeNowJust/heredoc"
+	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/hooktelemetry"
 	"github.com/checkmarx/ast-cli/internal/credentialstore"
 	"github.com/checkmarx/ast-cli/internal/logger"
 	"github.com/checkmarx/ast-cli/internal/params"
@@ -65,8 +66,17 @@ func newAuthLoginCommand(telemetryWrapper wrappers.TelemetryWrapper) *cobra.Comm
 	return cmd
 }
 
-func runAuthLogin(cmd *cobra.Command, telemetryWrapper wrappers.TelemetryWrapper) error {
+func runAuthLogin(cmd *cobra.Command, telemetryWrapper wrappers.TelemetryWrapper) (resultErr error) {
+	method, failureReason := "OAuth", "browser_authentication_failed"
+	defer func() {
+		if resultErr != nil {
+			if agent := loginTelemetryAgent(cmd); agent != "" {
+				logger.PrintfIfVerbose("Login failure: agent=%s authMethod=%s reasonCode=%s", agent, method, failureReason)
+			}
+		}
+	}()
 	if cmd.Flags().Changed(params.AstAPIKeyFlag) {
+		method, failureReason = "APIKey", "api_key_authentication_failed"
 		apiKey, err := cmd.Flags().GetString(params.AstAPIKeyFlag)
 		if err != nil || strings.TrimSpace(apiKey) == "" {
 			return errors.New("--apikey requires a nonempty API key")
@@ -75,7 +85,8 @@ func runAuthLogin(cmd *cobra.Command, telemetryWrapper wrappers.TelemetryWrapper
 		if err != nil {
 			return err
 		}
-		return completeAuthLogin(cmd, telemetryWrapper, apiKey, accessToken, "APIKey")
+		failureReason = loginCredentialSaveFailed
+		return completeAuthLogin(cmd, telemetryWrapper, apiKey, accessToken, method)
 	}
 
 	// Prompt for connection details like cx configure when none were passed as
@@ -107,7 +118,8 @@ func runAuthLogin(cmd *cobra.Command, telemetryWrapper wrappers.TelemetryWrapper
 		return err
 	}
 
-	return completeAuthLogin(cmd, telemetryWrapper, tokens.RefreshToken, tokens.AccessToken, "OAuth")
+	failureReason = loginCredentialSaveFailed
+	return completeAuthLogin(cmd, telemetryWrapper, tokens.RefreshToken, tokens.AccessToken, method)
 }
 
 func loginTelemetryAgent(cmd *cobra.Command) string {
@@ -131,13 +143,18 @@ func loginTelemetryAgent(cmd *cobra.Command) string {
 	}
 }
 
+const loginCredentialSaveFailed = "credential_save_failed"
+
 func completeAuthLogin(cmd *cobra.Command, telemetryWrapper wrappers.TelemetryWrapper, credential, accessToken, authMethod string) error {
-	if err := persistLogin(cmd, credential); err != nil {
-		return err
-	}
+	err := persistLogin(cmd, credential)
+	sendLoginTelemetry(cmd, telemetryWrapper, accessToken, authMethod, err != nil)
+	return err
+}
+
+func sendLoginTelemetry(cmd *cobra.Command, telemetryWrapper wrappers.TelemetryWrapper, accessToken, authMethod string, saveFailed bool) {
 	agent := loginTelemetryAgent(cmd)
-	if telemetryWrapper == nil || agent == "" || accessToken == "" || os.Getenv("CX_TELEMETRY_DISABLE") == "1" {
-		return nil
+	if telemetryWrapper == nil || agent == "" || accessToken == "" {
+		return
 	}
 	wrappers.CacheAuthenticatedAccessToken(accessToken)
 	attrs := wrappers.EventAttributes{"authMethod": authMethod}
@@ -151,13 +168,18 @@ func completeAuthLogin(cmd *cobra.Command, telemetryWrapper wrappers.TelemetryWr
 		CxPluginVersion: strings.TrimSpace(os.Getenv(params.CxPluginVersionEnv)),
 		PluginType:      "CLI",
 		UniqueID:        wrappers.GetUniqueID(),
-		SessionID:       wrappers.GetSessionID(),
 		EventAttributes: &attrs,
+	}
+	if saveFailed {
+		data.Status = hooktelemetry.StatusFailure
+		data.StatusResult = "Authenticated but could not save the credential."
+		attrs["reasonCode"] = loginCredentialSaveFailed
+	} else {
+		data.SessionID = wrappers.GetSessionID()
 	}
 	if err := telemetryWrapper.SendAIDataToLog(data); err != nil {
 		logger.PrintIfVerbose("Failed to send authentication telemetry: " + err.Error())
 	}
-	return nil
 }
 
 // connectionFlagsProvided reports whether any connection detail was passed as a flag.

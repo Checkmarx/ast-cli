@@ -89,7 +89,7 @@ func cxBeforeToolCall(ev agenthooks.ToolCallEvent) agenthooks.ToolVerdict {
 		sid := sessionIDFromToolCall(&ev)
 		if finding, remediation, severity := scaScanner.CheckBashInstall(ev.Command, ev.WorkDir, agent, sid); finding != "" && !belowThreshold(ev.Agent, severity) {
 			sessiontally.Add(sid, engineSca, 1, 1)
-			logRemediationTelemetry(agent, hooktelemetry.EngineOSS, severity, sid, ev.WorkDir)
+			logRemediationTelemetry(agent, hooktelemetry.EngineOSS, severity, sid, ev.WorkDir, remediation)
 			return agenthooks.DenyWithContext(finding, remediation)
 		}
 	}
@@ -145,7 +145,7 @@ func cxBeforeFileEdit(ev agenthooks.FileEditEvent) agenthooks.FileEditVerdict {
 	if scannerOn(ev.Agent, scannerconfig.ASCA) {
 		if blocked, reason, context, severity := asca.ScanFileEdit(&ev, telemetryWrapper, agent); blocked && !belowThreshold(ev.Agent, severity) {
 			sessiontally.Add(ev.SessionID, engineAsca, 1, 1)
-			logRemediationTelemetry(agent, "Asca", severity, ev.SessionID, ev.WorkDir)
+			logRemediationTelemetry(agent, "Asca", severity, ev.SessionID, ev.WorkDir, context)
 			return agenthooks.RejectEditWithContext(reason, context)
 		}
 	}
@@ -154,7 +154,7 @@ func cxBeforeFileEdit(ev agenthooks.FileEditEvent) agenthooks.FileEditVerdict {
 		blocked, reason, context, note, severity := kics.ScanFileEdit(&ev, kicsScanner, telemetryWrapper, agent)
 		if blocked && !belowThreshold(ev.Agent, severity) {
 			sessiontally.Add(ev.SessionID, engineKics, 1, 1)
-			logRemediationTelemetry(agent, "IaC", severity, ev.SessionID, ev.WorkDir)
+			logRemediationTelemetry(agent, "IaC", severity, ev.SessionID, ev.WorkDir, context)
 			return agenthooks.RejectEditWithContext(reason, context)
 		}
 		kicsNote = note
@@ -163,7 +163,7 @@ func cxBeforeFileEdit(ev agenthooks.FileEditEvent) agenthooks.FileEditVerdict {
 		for _, diff := range ev.Changes {
 			if finding, remediation, severity := scaScanner.CheckManifestEdit(ev.FilePath, fullAfterContent(ev.FilePath, diff), ev.WorkDir, agent, ev.SessionID); finding != "" && !belowThreshold(ev.Agent, severity) {
 				sessiontally.Add(ev.SessionID, engineSca, 1, 1)
-				logRemediationTelemetry(agent, hooktelemetry.EngineOSS, severity, ev.SessionID, ev.WorkDir)
+				logRemediationTelemetry(agent, hooktelemetry.EngineOSS, severity, ev.SessionID, ev.WorkDir, remediation)
 				return agenthooks.RejectEditWithContext(finding, remediation)
 			}
 		}
@@ -171,7 +171,7 @@ func cxBeforeFileEdit(ev agenthooks.FileEditEvent) agenthooks.FileEditVerdict {
 	if secretsScanner != nil && secretsApply(ev.Agent) && scannerOn(ev.Agent, scannerconfig.Secrets) {
 		if blocked, reason, context, severity := secrets.ScanFileEdit(&ev, secretsScanner, telemetryWrapper, agent); blocked && !belowThreshold(ev.Agent, severity) {
 			sessiontally.Add(ev.SessionID, engineSecrets, 1, 1)
-			logRemediationTelemetry(agent, "Secrets", severity, ev.SessionID, ev.WorkDir)
+			logRemediationTelemetry(agent, "Secrets", severity, ev.SessionID, ev.WorkDir, context)
 			return agenthooks.RejectEditWithContext(reason, context)
 		}
 	}
@@ -292,7 +292,7 @@ func RegisterPassThrough() {
 }
 
 // logRemediationTelemetry sends telemetry when remediation context is delivered to the agent.
-func logRemediationTelemetry(agent, engine, severity, sessionID, workDir string) {
+func logRemediationTelemetry(agent, engine, severity, sessionID, workDir, guidance string) {
 	ids, count := hooktelemetry.TakeRemediationFindings()
 	if telemetryWrapper == nil {
 		return
@@ -318,6 +318,12 @@ func logRemediationTelemetry(agent, engine, severity, sessionID, workDir string)
 		ProblemSeverity:  severity,
 		AiAgentSessionId: sessionID,
 		EventAttributes:  &attrs,
+	}
+	if strings.TrimSpace(guidance) == "" {
+		telemetryData.Status = hooktelemetry.StatusFailure
+		telemetryData.StatusResult = "Remediation instructions were unavailable."
+		telemetryData.TotalCount = 0
+		attrs["reasonCode"] = "remediation_instructions_missing"
 	}
 	hooktelemetry.Enrich(telemetryData, workDir)
 

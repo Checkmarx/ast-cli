@@ -3,6 +3,8 @@
 package hooktelemetry
 
 import (
+	"context"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -12,8 +14,10 @@ import (
 	"github.com/spf13/viper"
 	"gotest.tools/assert"
 
+	errorconstants "github.com/checkmarx/ast-cli/internal/constants/errors"
 	"github.com/checkmarx/ast-cli/internal/params"
 	"github.com/checkmarx/ast-cli/internal/wrappers"
+	"github.com/checkmarx/ast-cli/internal/wrappers/mock"
 )
 
 // testRemotePassword is the password embedded in a credentialed remote URL fixture. It is read from the
@@ -121,4 +125,23 @@ func TestIgnoreFlags(t *testing.T) {
 	t.Setenv(params.CxPluginVersionEnv, "")
 	assert.Equal(t, IgnoreFlags("Cursor", "invalid session"), " --optional-flags \"aiProvider=Cursor;agent=Cursor-cli;pluginType=CLI\"")
 	assert.Equal(t, IgnoreFlags("", ""), "")
+}
+
+func TestLogScanFailure(t *testing.T) {
+	var events []*wrappers.DataForAITelemetry
+	tel := mock.TelemetryMockWrapper{CustomSendAIDataToLog: func(data *wrappers.DataForAITelemetry) error {
+		events = append(events, data)
+		return nil
+	}}
+	LogScanFailure(tel, "Copilot", "Secrets", "session", "", context.DeadlineExceeded)
+	LogScanFailure(tel, "Copilot", "Secrets", "session", "", errors.New(errorconstants.RealtimeEngineNotAvailable))
+	assert.Equal(t, len(events), 1)
+	event := events[0]
+	assert.Equal(t, event.Type, "hooks-detect")
+	assert.Equal(t, event.Status, StatusFailure)
+	assert.Equal(t, event.APIVersion, "v2")
+	assert.Equal(t, event.TotalCount, 0)
+	assert.Equal(t, event.ProblemSeverity, "")
+	assert.Equal(t, event.Agent, "Copilot-cli")
+	assert.Equal(t, (*event.EventAttributes)["reasonCode"], "scanner_timeout")
 }

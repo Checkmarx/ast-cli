@@ -263,7 +263,6 @@ func TestCompleteAuthLogin_TelemetryAgentAllowlist(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			withTempConfigDir(t)
 			store := swapCredentialResolver(t)
-			t.Setenv("CX_TELEMETRY_DISABLE", "")
 			oldExpiry, oldSession := viper.Get(params.TokenExpirySecondsKey), viper.Get(params.SessionIDConfigKey)
 			t.Cleanup(func() {
 				viper.Set(params.TokenExpirySecondsKey, oldExpiry)
@@ -328,5 +327,41 @@ func TestRunAuthLogin_InvalidAPIKeyKeepsCredential(t *testing.T) {
 	}
 	if store.Store[credentialstore.CredentialAPIKey] != oldCredential {
 		t.Fatal("invalid API key replaced the existing credential")
+	}
+}
+
+func TestCompleteAuthLogin_CredentialSaveFailure(t *testing.T) {
+	path := filepath.Join(withTempConfigDir(t), "checkmarxcli.yaml")
+	store := mock.NewCredentialStoreMock()
+	store.SetErr = errors.New("mock credential store failure")
+	credentialstore.SetDefaultResolverForTest(credentialstore.NewResolver(path, credentialstore.PolicyRequired, store))
+	t.Cleanup(credentialstore.ResetForTest)
+	oldExpiry, oldSession := viper.Get(params.TokenExpirySecondsKey), viper.Get(params.SessionIDConfigKey)
+	t.Cleanup(func() {
+		viper.Set(params.TokenExpirySecondsKey, oldExpiry)
+		viper.Set(params.SessionIDConfigKey, oldSession)
+		wrappers.InvalidateAccessTokenCache()
+	})
+	viper.Set(params.TokenExpirySecondsKey, 120)
+	viper.Set(params.SessionIDConfigKey, "previous-session")
+	cmd, _, _ := newBufferedCmd()
+	cmd.Flags().String(params.AgentFlag, params.DefaultAgent, "")
+	if err := cmd.Flags().Set(params.AgentFlag, "copilot-cli"); err != nil {
+		t.Fatal(err)
+	}
+	var event *wrappers.DataForAITelemetry
+	telemetry := mock.TelemetryMockWrapper{CustomSendAIDataToLog: func(data *wrappers.DataForAITelemetry) error {
+		event = data
+		return nil
+	}}
+	if err := completeAuthLogin(cmd, telemetry, "test-credential", "test-access-token", "APIKey"); err == nil {
+		t.Fatal("expected credential save to fail")
+	}
+	if event == nil || event.Status != "failure" || event.SessionID != "" ||
+		(*event.EventAttributes)["reasonCode"] != loginCredentialSaveFailed {
+		t.Fatalf("unexpected login failure: %+v", event)
+	}
+	if got := viper.GetString(params.SessionIDConfigKey); got != "previous-session" {
+		t.Fatalf("existing session changed: %q", got)
 	}
 }
