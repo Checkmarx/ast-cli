@@ -15,7 +15,6 @@ import (
 const (
 	keyValuePairsSplit      = 2
 	authenticationEventType = "authentication"
-	verificationEventType   = "hooks-verify"
 	telemetrySuccessStatus  = "success"
 )
 
@@ -130,7 +129,7 @@ func runTelemetryAI(telemetryWrapper wrappers.TelemetryWrapper) func(*cobra.Comm
 
 		eventAttrs := parseEventAttributes(eventAttributesStr)
 
-		event := &wrappers.DataForAITelemetry{
+		err := telemetryWrapper.SendAIDataToLog(&wrappers.DataForAITelemetry{
 			AIProvider:      aiProvider,
 			ProblemSeverity: problemSeverity,
 			Type:            eventType,
@@ -149,15 +148,10 @@ func runTelemetryAI(telemetryWrapper wrappers.TelemetryWrapper) func(*cobra.Comm
 			UniqueID:        uniqueID,
 			SessionID:       sessionID,
 			EventAttributes: eventAttrs,
-		}
-		var err error
-		if strings.EqualFold(strings.TrimSpace(eventType), verificationEventType) {
-			err = sendVerificationTelemetry(telemetryWrapper, event)
-		} else {
-			err = telemetryWrapper.SendAIDataToLog(event)
-		}
+		})
+
 		if err != nil {
-			return errors.Wrap(err, "Failed logging the data")
+			return errors.Wrapf(err, "%s", "Failed logging the data")
 		}
 
 		return nil
