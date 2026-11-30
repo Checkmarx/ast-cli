@@ -23,6 +23,9 @@ var allowedOptionalKeys = map[string]bool{
 	"agentVersion":       true,
 	"cxPluginVersion":    true,
 	"pluginType":         true,
+	"machineUniqueId":    true,
+	"problemSeverity":    true,
+	"vulnerabilityId":    true,
 	"use-gitignore":      true,
 	"exclude-git-folder": true,
 }
