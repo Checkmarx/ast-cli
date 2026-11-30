@@ -211,6 +211,7 @@ func NewAstCLI(
 		realTimeWrapper,
 		tenantWrapper,
 	)
+	enableScanVerification(scanCmd, telemetryWrapper)
 	projectCmd := NewProjectCommand(applicationsWrapper, projectsWrapper, groupsWrapper, accessManagementWrapper, featureFlagsWrapper)
 	dastEnvironmentsCmd := dast.NewDastEnvironmentsCommand(dastEnvironmentsWrapper)
 
