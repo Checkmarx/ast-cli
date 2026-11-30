@@ -359,6 +359,53 @@ func TestAgentHookTelemetryTimesOutWithoutRetrying(t *testing.T) {
 	}
 }
 
+func TestVerificationTelemetryRequiresPublishAcknowledgement(t *testing.T) {
+	t.Setenv("CX_TELEMETRY_DEV_URL", "")
+	for key, value := range map[string]any{
+		commonParams.IgnoreProxyKey:        true,
+		commonParams.ApikeyOverrideFlag:    false,
+		commonParams.TokenExpirySecondsKey: 300,
+	} {
+		previous := viper.Get(key)
+		t.Cleanup(func() { viper.Set(key, previous) })
+		viper.Set(key, value)
+	}
+	credentialsMutex.Lock()
+	previousToken, previousTime := cachedAccessToken, cachedAccessTime
+	credentialsMutex.Unlock()
+	t.Cleanup(func() {
+		credentialsMutex.Lock()
+		defer credentialsMutex.Unlock()
+		cachedAccessToken, cachedAccessTime = previousToken, previousTime
+	})
+	for _, tc := range []struct {
+		name            string
+		status          int
+		acknowledgement string
+		wantError       bool
+	}{
+		{name: "broker confirmed", status: http.StatusOK, acknowledgement: "true"},
+		{name: "legacy HTTP success", status: http.StatusOK, wantError: true},
+		{name: "publish failed", status: http.StatusInternalServerError, wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tc.acknowledgement != "" {
+					w.Header().Set("X-Cx-Telemetry-Published", tc.acknowledgement)
+				}
+				w.WriteHeader(tc.status)
+			}))
+			defer server.Close()
+			writeCredentialsToCache(unsignedJWT(map[string]any{BaseURLKey: server.URL}))
+			wrapper := NewHTTPTelemetryAIWrapper("api/realtime-scanner").ForAgentHooks()
+			err := wrapper.SendAIDataToLog(&DataForAITelemetry{Type: "hooks-verify"})
+			if (err != nil) != tc.wantError {
+				t.Fatalf("SendAIDataToLog error = %v, want error: %t", err, tc.wantError)
+			}
+		})
+	}
+}
+
 // TestExtractFromTokenClaims covers fix #10: the "aud" (and any) claim may be a
 // string or an array of strings. The array form must not panic.
 func TestExtractFromTokenClaims(t *testing.T) {

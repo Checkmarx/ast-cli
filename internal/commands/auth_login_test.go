@@ -244,6 +244,8 @@ func TestPersistLogin_PrintsSuccessMessage(t *testing.T) {
 
 func TestCompleteAuthLogin_TelemetryAgentAllowlist(t *testing.T) {
 	const credential = "test-login-credential"
+	t.Setenv(params.AgentVersionEnv, "fallback-agent")
+	t.Setenv(params.CxPluginVersionEnv, "fallback-plugin")
 	cases := []struct {
 		name  string
 		agent *string
@@ -271,7 +273,14 @@ func TestCompleteAuthLogin_TelemetryAgentAllowlist(t *testing.T) {
 			})
 			viper.Set(params.TokenExpirySecondsKey, 120)
 			viper.Set(params.SessionIDConfigKey, "")
-			cmd, _, _ := newBufferedCmd()
+			cmd := newAuthLoginCommand(nil)
+			for flag, value := range map[string]string{
+				params.AgentVersionFlag: "1.2.3", params.CxPluginVersionFlag: "4.5.6", params.AIAgentSessionIDFlag: "current-session",
+			} {
+				if err := cmd.Flags().Set(flag, value); err != nil {
+					t.Fatal(err)
+				}
+			}
 			cmd.Flags().String(params.AgentFlag, params.DefaultAgent, "")
 			if tc.agent != nil {
 				if err := cmd.Flags().Set(params.AgentFlag, *tc.agent); err != nil {
@@ -288,6 +297,11 @@ func TestCompleteAuthLogin_TelemetryAgentAllowlist(t *testing.T) {
 					data.SubType != authenticationEventType || data.Status != telemetrySuccessStatus ||
 					data.SessionID == "" || (*data.EventAttributes)["authMethod"] != "OAuth" {
 					t.Fatalf("unexpected authentication telemetry: %+v", data)
+				}
+				if data.AgentVersion != "1.2.3" || data.CxPluginVersion != "4.5.6" ||
+					data.AIProvider == "" || data.AiAgentSessionId != "current-session" ||
+					(*data.EventAttributes)["aiAgentSessionId"] != "current-session" {
+					t.Fatalf("missing login metadata: %+v", data)
 				}
 				return errors.New("telemetry unavailable")
 			}}

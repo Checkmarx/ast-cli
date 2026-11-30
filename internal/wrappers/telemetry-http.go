@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	commonParams "github.com/checkmarx/ast-cli/internal/params"
 	"github.com/pkg/errors"
@@ -53,8 +54,12 @@ func (r *TelemetryHTTPWrapper) SendAIDataToLog(data *DataForAITelemetry) error {
 			_ = resp.Body.Close()
 		}
 	}()
-	if r.agentHooks && (resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices) {
+	verification := strings.EqualFold(strings.TrimSpace(data.Type), "hooks-verify")
+	if (r.agentHooks || verification) && (resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices) {
 		return errors.Errorf("failed to log hook telemetry, status code: %s", resp.Status)
+	}
+	if verification && resp.Header.Get("X-Cx-Telemetry-Published") != "true" {
+		return errors.New("verification telemetry publish was not confirmed")
 	}
 	switch resp.StatusCode {
 	case http.StatusBadRequest, http.StatusInternalServerError:

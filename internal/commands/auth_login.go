@@ -63,6 +63,10 @@ func newAuthLoginCommand(telemetryWrapper wrappers.TelemetryWrapper) *cobra.Comm
 	}
 	cmd.Flags().Int(params.LoginPortFlag, 0, params.LoginPortFlagUsage)
 	cmd.Flags().Bool(params.LoginNoBrowserFlag, false, params.LoginNoBrowserFlagUsage)
+	cmd.Flags().String(params.AgentVersionFlag, "", "Agent version attached to login telemetry")
+	cmd.Flags().String(params.CxPluginVersionFlag, "", "Checkmarx plugin version attached to login telemetry")
+	cmd.Flags().String(params.AIAgentSessionIDFlag, "", "Current agent session ID attached to login telemetry")
+
 	return cmd
 }
 
@@ -158,17 +162,34 @@ func sendLoginTelemetry(cmd *cobra.Command, telemetryWrapper wrappers.TelemetryW
 	}
 	wrappers.CacheAuthenticatedAccessToken(accessToken)
 	attrs := wrappers.EventAttributes{"authMethod": authMethod}
+	agentSessionID, _ := cmd.Flags().GetString(params.AIAgentSessionIDFlag)
+	agentSessionID = strings.TrimSpace(agentSessionID)
+	if agentSessionID != "" {
+		attrs["aiAgentSessionId"] = agentSessionID
+	}
+	agentVersion, _ := cmd.Flags().GetString(params.AgentVersionFlag)
+	agentVersion = strings.TrimSpace(agentVersion)
+	if agentVersion == "" {
+		agentVersion = strings.TrimSpace(os.Getenv(params.AgentVersionEnv))
+	}
+	pluginVersion, _ := cmd.Flags().GetString(params.CxPluginVersionFlag)
+	pluginVersion = strings.TrimSpace(pluginVersion)
+	if pluginVersion == "" {
+		pluginVersion = strings.TrimSpace(os.Getenv(params.CxPluginVersionEnv))
+	}
 	data := &wrappers.DataForAITelemetry{
-		Type:            authenticationEventType,
-		SubType:         authenticationEventType,
-		Status:          telemetrySuccessStatus,
-		StatusResult:    "Authentication successful.",
-		Agent:           agent,
-		AgentVersion:    strings.TrimSpace(os.Getenv(params.AgentVersionEnv)),
-		CxPluginVersion: strings.TrimSpace(os.Getenv(params.CxPluginVersionEnv)),
-		PluginType:      "CLI",
-		UniqueID:        wrappers.GetUniqueID(),
-		EventAttributes: &attrs,
+		Type:             authenticationEventType,
+		SubType:          authenticationEventType,
+		Status:           telemetrySuccessStatus,
+		StatusResult:     "Authentication successful.",
+		Agent:            agent,
+		AgentVersion:     agentVersion,
+		CxPluginVersion:  pluginVersion,
+		AIProvider:       strings.TrimSuffix(agent, "-cli"),
+		AiAgentSessionId: agentSessionID,
+		PluginType:       "CLI",
+		UniqueID:         wrappers.GetUniqueID(),
+		EventAttributes:  &attrs,
 	}
 	if saveFailed {
 		data.Status = hooktelemetry.StatusFailure
