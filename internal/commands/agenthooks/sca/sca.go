@@ -183,16 +183,12 @@ func aboveThreshold(pkgs []ossrealtime.OssPackage) []ossrealtime.OssPackage {
 
 // highestVulnSeverity returns the highest CVE severity across all vulnerable packages.
 func highestVulnSeverity(pkgs []ossrealtime.OssPackage) string {
-	rank := map[string]int{"Critical": 4, "High": 3, "Medium": 2, "Low": 1}
-	best := ""
-	bestRank := -1
+	var severities []string
 	for i := range pkgs {
-		for _, v := range pkgs[i].Vulnerabilities {
-			if r, ok := rank[v.Severity]; ok && r > bestRank {
-				bestRank = r
-				best = v.Severity
-			}
+		for _, vulnerability := range pkgs[i].Vulnerabilities {
+			severities = append(severities, vulnerability.Severity)
 		}
 	}
-	return best
+	highest, _ := hooktelemetry.ScanSeveritySummary(severities)
+	return highest
 }
