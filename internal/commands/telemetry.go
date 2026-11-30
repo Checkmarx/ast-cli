@@ -15,6 +15,7 @@ import (
 const (
 	keyValuePairsSplit      = 2
 	authenticationEventType = "authentication"
+	verificationEventType   = "hooks-verify"
 	telemetrySuccessStatus  = "success"
 )
 
@@ -118,6 +119,17 @@ func runTelemetryAI(telemetryWrapper wrappers.TelemetryWrapper) func(*cobra.Comm
 		eventAttributesStr, _ := cmd.Flags().GetString(params.EventAttributesFlag)
 		apiVersion, _ := cmd.Flags().GetString(params.ApiVersionFlag)
 
+		sender := telemetryWrapper
+		if strings.EqualFold(strings.TrimSpace(eventType), verificationEventType) {
+			if transport, ok := telemetryWrapper.(*wrappers.TelemetryHTTPWrapper); ok {
+				// The skill starts a separate CLI process, so warm its access token before using the short hook send.
+				if _, err := wrappers.GetAccessToken(); err != nil {
+					return errors.Wrap(err, "Failed to authenticate verification telemetry")
+				}
+				sender = transport.ForAgentHooks()
+			}
+		}
+
 		uniqueID := wrappers.GetUniqueID()
 
 		var sessionID string
@@ -129,7 +141,7 @@ func runTelemetryAI(telemetryWrapper wrappers.TelemetryWrapper) func(*cobra.Comm
 
 		eventAttrs := parseEventAttributes(eventAttributesStr)
 
-		err := telemetryWrapper.SendAIDataToLog(&wrappers.DataForAITelemetry{
+		err := sender.SendAIDataToLog(&wrappers.DataForAITelemetry{
 			AIProvider:      aiProvider,
 			ProblemSeverity: problemSeverity,
 			Type:            eventType,
