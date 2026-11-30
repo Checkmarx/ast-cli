@@ -7,7 +7,11 @@ import (
 
 	agenthooks "github.com/Checkmarx/ast-cx-hooks"
 	"github.com/Checkmarx/ast-cx-hooks/claude"
+	"github.com/Checkmarx/ast-cx-hooks/codex"
+	"github.com/Checkmarx/ast-cx-hooks/copilot"
+	"github.com/Checkmarx/ast-cx-hooks/copilotcli"
 	"github.com/Checkmarx/ast-cx-hooks/cursor"
+	"github.com/Checkmarx/ast-cx-hooks/gemini"
 	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/guardrails"
 	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/guardrails/asca"
 	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/guardrails/kics"
@@ -70,6 +74,27 @@ func sessionIDFromToolCall(ev *agenthooks.ToolCallEvent) string {
 	return ""
 }
 
+// telemetrySessionIDFromToolCall is the agent's session id for a ToolCall event, from every agent's raw
+// payload. Telemetry only: the session tally keeps sessionIDFromToolCall's bucket.
+func telemetrySessionIDFromToolCall(ev *agenthooks.ToolCallEvent) string {
+	switch e := ev.Raw.(type) {
+	case *claude.PreToolUseEvent:
+		return e.SessionID
+	case *cursor.ShellPreEvent:
+		return e.ConversationID
+	case *copilotcli.PreToolUseEvent:
+		return e.SessionID
+	case *copilot.PreToolUseEvent:
+		return e.SessionID
+	case *codex.PreToolUseEvent:
+		return e.SessionID
+	case *gemini.BeforeToolEvent:
+		return e.SessionID
+	default:
+		return ""
+	}
+}
+
 // cxBeforeToolCall gates shell execution against the organization's blacklist,
 // tool rules, and the SCA guardrail (malicious / vulnerable package installs).
 func cxBeforeToolCall(ev agenthooks.ToolCallEvent) agenthooks.ToolVerdict {
@@ -87,9 +112,10 @@ func cxBeforeToolCall(ev agenthooks.ToolCallEvent) agenthooks.ToolVerdict {
 	if scaScanner != nil && scannerOn(ev.Agent, scannerconfig.SCA) {
 		agent := agentToString(ev.Agent)
 		sid := sessionIDFromToolCall(&ev)
-		if finding, remediation, severity := scaScanner.CheckBashInstall(ev.Command, ev.WorkDir, agent, sid); finding != "" && !belowThreshold(ev.Agent, severity) {
+		telemetrySID := telemetrySessionIDFromToolCall(&ev)
+		if finding, remediation, severity := scaScanner.CheckBashInstall(ev.Command, ev.WorkDir, agent, telemetrySID); finding != "" && !belowThreshold(ev.Agent, severity) {
 			sessiontally.Add(sid, engineSca, 1, 1)
-			logRemediationTelemetry(agent, hooktelemetry.EngineOSS, severity, sid, ev.WorkDir, remediation)
+			logRemediationTelemetry(agent, hooktelemetry.EngineOSS, severity, telemetrySID, ev.WorkDir, remediation)
 			return agenthooks.DenyWithContext(finding, remediation)
 		}
 	}
@@ -313,7 +339,7 @@ func logRemediationTelemetry(agent, engine, severity, sessionID, workDir, guidan
 		UniqueID:         wrappers.GetUniqueID(),
 		Type:             "hooks-remediate",
 		SubType:          "fixWithAIAssist",
-		StatusResult:     "Remediation instructions delivered.",
+		StatusResult:     hooktelemetry.RemediationSucceeded,
 		TotalCount:       count,
 		ProblemSeverity:  severity,
 		AiAgentSessionId: sessionID,
@@ -321,7 +347,7 @@ func logRemediationTelemetry(agent, engine, severity, sessionID, workDir, guidan
 	}
 	if strings.TrimSpace(guidance) == "" {
 		telemetryData.Status = hooktelemetry.StatusFailure
-		telemetryData.StatusResult = "Remediation instructions were unavailable."
+		telemetryData.StatusResult = hooktelemetry.FailureResult("Remediation", "remediation_instructions_missing", hooktelemetry.ErrorCodeNone)
 		telemetryData.TotalCount = 0
 		attrs["reasonCode"] = "remediation_instructions_missing"
 	}
@@ -341,8 +367,9 @@ func switchesApply(agent agenthooks.AgentID) bool {
 	switch agent {
 	case agenthooks.AgentClaude, agenthooks.AgentCursor, agenthooks.AgentGemini, agenthooks.AgentCodex:
 		return false
+	default:
+		return true
 	}
-	return true
 }
 
 // secretsApply reports whether the secret-detection guardrail runs for this agent. Claude, Cursor, Gemini

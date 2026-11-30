@@ -13,8 +13,6 @@ import (
 	agenthooks "github.com/Checkmarx/ast-cx-hooks"
 	"github.com/checkmarx/ast-cli/internal/services/realtimeengine"
 	"github.com/checkmarx/ast-cli/internal/services/realtimeengine/iacrealtime"
-	"github.com/checkmarx/ast-cli/internal/wrappers"
-	"github.com/checkmarx/ast-cli/internal/wrappers/mock"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -233,43 +231,4 @@ func TestScanFileEdit_EngineDownProducesNote(t *testing.T) {
 	assert.False(t, res.blocked, "must fail open, not block the edit")
 	assert.Contains(t, res.note, "main.tf")
 	assert.Contains(t, res.note, "not running")
-}
-
-// ── logKicsTelemetry ─────────────────────────────────────────────────────────
-
-func TestLogKicsTelemetry_NilWrapper_NoOp(t *testing.T) {
-	assert.NotPanics(t, func() {
-		logKicsTelemetry(nil, "Claude", "", "", 3, nil)
-	})
-}
-
-func TestLogKicsTelemetry_ZeroCount_DoesNotSend(t *testing.T) {
-	sent := false
-	telemetry := mock.TelemetryMockWrapper{
-		CustomSendAIDataToLog: func(data *wrappers.DataForAITelemetry) error {
-			sent = true
-			return nil
-		},
-	}
-	logKicsTelemetry(telemetry, "Claude", "", "", 0, nil)
-	assert.False(t, sent)
-}
-
-func TestLogKicsTelemetry_WithFindings_Sends(t *testing.T) {
-	var captured *wrappers.DataForAITelemetry
-	telemetry := mock.TelemetryMockWrapper{
-		CustomSendAIDataToLog: func(data *wrappers.DataForAITelemetry) error {
-			captured = data
-			return nil
-		},
-	}
-	logKicsTelemetry(telemetry, "Claude", "sess-1", "", 2, nil)
-	assert.NotNil(t, captured)
-	assert.Equal(t, "IaC", captured.Engine)
-	assert.Equal(t, 2, captured.TotalCount)
-	assert.Equal(t, "Claude", captured.AIProvider)
-	assert.Equal(t, "hooks-detect", captured.Type)
-	assert.Equal(t, "scan", captured.SubType)
-	assert.Equal(t, "iac", captured.ScanType)
-	assert.Equal(t, "sess-1", captured.AiAgentSessionId)
 }

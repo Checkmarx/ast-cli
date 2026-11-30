@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -51,11 +52,74 @@ func TestSanitizeRepoURL(t *testing.T) {
 func TestScanSeveritySummary(t *testing.T) {
 	highest, counts := ScanSeveritySummary([]string{"High", "critical", "High", "Low", "unknown"})
 	assert.Equal(t, highest, "Critical")
-	assert.Equal(t, counts, "Critical=1,High=2,Medium=0,Low=1,Info=0")
+	assert.Equal(t, counts, "Critical=1, High=2, Medium=0, Low=1, Info=0")
 
 	highest, counts = ScanSeveritySummary(nil)
 	assert.Equal(t, highest, "")
-	assert.Equal(t, counts, "Critical=0,High=0,Medium=0,Low=0,Info=0")
+	assert.Equal(t, counts, "Critical=0, High=0, Medium=0, Low=0, Info=0")
+}
+
+func TestFailureResult(t *testing.T) {
+	assert.Equal(t, FailureResult("Scan", "scanner_error", "Unavailable"), "Scan failed. Reason: scanner_error, Error Code: Unavailable")
+}
+
+func TestErrorCode(t *testing.T) {
+	assert.Equal(t, ErrorCode(nil), ErrorCodeNone)
+	assert.Equal(t, ErrorCode(context.DeadlineExceeded), "DeadlineExceeded")
+	assert.Equal(t, ErrorCode(errors.New("boom")), "Unknown")
+}
+
+func TestLogScan(t *testing.T) {
+	t.Setenv("CX_COPILOT_HOST", "")
+	var events []*wrappers.DataForAITelemetry
+	tel := mock.TelemetryMockWrapper{CustomSendAIDataToLog: func(data *wrappers.DataForAITelemetry) error {
+		events = append(events, data)
+		return nil
+	}}
+	LogScan(nil, "Claude", "Asca", "sess-1", "", []string{"High"}) // must not panic
+	LogScan(tel, "Claude", "Asca", "sess-1", "", []string{"HIGH", "Low"})
+	LogScan(tel, "Cursor", "IaC", "", "", nil)
+	assert.Equal(t, len(events), 2)
+
+	withFindings := events[0]
+	assert.Equal(t, withFindings.Type, "hooks-detect")
+	assert.Equal(t, withFindings.SubType, "scan")
+	assert.Equal(t, withFindings.APIVersion, APIVersionV2)
+	assert.Equal(t, withFindings.Engine, "Asca")
+	assert.Equal(t, withFindings.ScanType, "asca")
+	assert.Equal(t, withFindings.Agent, "Claude-CLI")
+	assert.Equal(t, withFindings.AIProvider, "Claude")
+	assert.Equal(t, withFindings.TotalCount, 2)
+	assert.Equal(t, withFindings.ProblemSeverity, "High")
+	assert.Equal(t, withFindings.StatusResult, "Critical=0, High=1, Medium=0, Low=1, Info=0")
+	assert.Equal(t, withFindings.Status, StatusSuccess)
+	assert.Equal(t, withFindings.AiAgentSessionId, "sess-1")
+	assert.Equal(t, (*withFindings.EventAttributes)["aiAgentSessionId"], "sess-1")
+
+	clean := events[1]
+	assert.Equal(t, clean.TotalCount, 0)
+	assert.Equal(t, clean.ProblemSeverity, "")
+	assert.Equal(t, clean.StatusResult, "Critical=0, High=0, Medium=0, Low=0, Info=0")
+	_, hasSession := (*clean.EventAttributes)["aiAgentSessionId"]
+	assert.Assert(t, !hasSession)
+}
+
+func TestPluginContext(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	dir := filepath.Join(home, ".checkmarx", "agent-logs", "cursor")
+	assert.NilError(t, os.MkdirAll(dir, 0o755))
+	content := "CX_AGENT_VERSION=2026.11.3\nCX_PLUGIN_VERSION=1.0.4\nCX_PLUGIN_TYPE=CLI\nCX_OTHER=x\nCX_PLUGIN_TYPE_BAD=a b\n"
+	assert.NilError(t, os.WriteFile(filepath.Join(dir, pluginContextFile), []byte(content), 0o600))
+
+	got := PluginContext("Cursor-CLI")
+	assert.DeepEqual(t, got, map[string]string{"agentVersion": "2026.11.3", "cxPluginVersion": "1.0.4", "pluginType": "CLI"})
+	assert.Equal(t, len(PluginContext("Claude-CLI")), 0, "no context file for this agent")
+	assert.Equal(t, len(PluginContext("Unknown")), 0)
+
+	assert.NilError(t, os.WriteFile(filepath.Join(dir, pluginContextFile), []byte("CX_AGENT_VERSION=1;rm\n"), 0o600))
+	assert.Equal(t, len(PluginContext("Cursor-CLI")), 0, "values outside the allowed character set are dropped")
 }
 
 func TestEnrich(t *testing.T) {
@@ -123,11 +187,12 @@ func TestIgnoreFlags(t *testing.T) {
 
 	t.Setenv(params.AgentVersionEnv, "1;pluginType=unexpected")
 	t.Setenv(params.CxPluginVersionEnv, "")
-	assert.Equal(t, IgnoreFlags("Cursor", "invalid session"), " --optional-flags \"aiProvider=Cursor;agent=Cursor-cli;pluginType=CLI\"")
+	assert.Equal(t, IgnoreFlags("Cursor", "invalid session"), " --optional-flags \"aiProvider=Cursor;agent=Cursor-CLI;pluginType=CLI\"")
 	assert.Equal(t, IgnoreFlags("", ""), "")
 }
 
 func TestLogScanFailure(t *testing.T) {
+	t.Setenv("CX_COPILOT_HOST", "")
 	var events []*wrappers.DataForAITelemetry
 	tel := mock.TelemetryMockWrapper{CustomSendAIDataToLog: func(data *wrappers.DataForAITelemetry) error {
 		events = append(events, data)
@@ -142,6 +207,7 @@ func TestLogScanFailure(t *testing.T) {
 	assert.Equal(t, event.APIVersion, "v2")
 	assert.Equal(t, event.TotalCount, 0)
 	assert.Equal(t, event.ProblemSeverity, "")
-	assert.Equal(t, event.Agent, "Copilot-cli")
+	assert.Equal(t, event.Agent, "Copilot-CLI")
+	assert.Equal(t, event.StatusResult, "Scan failed. Reason: scanner_timeout, Error Code: DeadlineExceeded")
 	assert.Equal(t, (*event.EventAttributes)["reasonCode"], "scanner_timeout")
 }

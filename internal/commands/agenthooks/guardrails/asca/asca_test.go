@@ -12,9 +12,7 @@ import (
 	agenthooks "github.com/Checkmarx/ast-cx-hooks"
 	"github.com/checkmarx/ast-cli/internal/params"
 	"github.com/checkmarx/ast-cli/internal/services/realtimeengine/ignore"
-	"github.com/checkmarx/ast-cli/internal/wrappers"
 	"github.com/checkmarx/ast-cli/internal/wrappers/grpcs"
-	"github.com/checkmarx/ast-cli/internal/wrappers/mock"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 )
@@ -353,7 +351,7 @@ func TestAdditionalContext_EmitsProvenanceOptionalFlags(t *testing.T) {
 		{FileName: "billing.py", Line: 5, RuleID: 4059},
 	}
 	ctx := additionalContext("billing.py", "cx", findings, "", "Claude", "sess-123")
-	want := ` --optional-flags "aiProvider=Claude;agent=Claude-cli;aiAgentSessionId=sess-123"`
+	want := ` --optional-flags "aiProvider=Claude;agent=Claude-CLI;aiAgentSessionId=sess-123"`
 	if !strings.Contains(ctx, want) {
 		t.Errorf("expected provenance flags %q in ignore command, got %q", want, ctx)
 	}
@@ -562,43 +560,6 @@ func TestShouldUpdateVersion_DisabledReturnsFalse(t *testing.T) {
 	defer viper.Set(params.DisableASCALatestVersionKey, "")
 
 	assert.False(t, shouldUpdateVersion())
-}
-
-// ── logASCATelemetry ─────────────────────────────────────────────────────────
-
-func TestLogASCATelemetry_NilWrapper_NoOp(t *testing.T) {
-	assert.NotPanics(t, func() {
-		logASCATelemetry(nil, "Claude", "", "", 3, nil)
-	})
-}
-
-func TestLogASCATelemetry_ZeroCount_DoesNotSend(t *testing.T) {
-	sent := false
-	telemetry := mock.TelemetryMockWrapper{
-		CustomSendAIDataToLog: func(data *wrappers.DataForAITelemetry) error {
-			sent = true
-			return nil
-		},
-	}
-	logASCATelemetry(telemetry, "Claude", "", "", 0, nil)
-	assert.False(t, sent)
-}
-
-func TestLogASCATelemetry_WithFindings_Sends(t *testing.T) {
-	var captured *wrappers.DataForAITelemetry
-	telemetry := mock.TelemetryMockWrapper{
-		CustomSendAIDataToLog: func(data *wrappers.DataForAITelemetry) error {
-			captured = data
-			return nil
-		},
-	}
-	logASCATelemetry(telemetry, "Claude", "", "", 2, []string{"HIGH", "Low"})
-	assert.NotNil(t, captured)
-	assert.Equal(t, "Asca", captured.Engine)
-	assert.Equal(t, 2, captured.TotalCount)
-	assert.Equal(t, "High", captured.ProblemSeverity)
-	assert.Equal(t, "Critical=0,High=1,Medium=0,Low=1,Info=0", captured.StatusResult)
-	assert.Equal(t, "Claude", captured.AIProvider)
 }
 
 // ── findingsSummary / formatFindings ─────────────────────────────────────────

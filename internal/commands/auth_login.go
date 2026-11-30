@@ -73,10 +73,17 @@ func newAuthLoginCommand(telemetryWrapper wrappers.TelemetryWrapper) *cobra.Comm
 func runAuthLogin(cmd *cobra.Command, telemetryWrapper wrappers.TelemetryWrapper) (resultErr error) {
 	method, failureReason := "OAuth", "browser_authentication_failed"
 	defer func() {
-		if resultErr != nil {
-			if agent := loginTelemetryAgent(cmd); agent != "" {
-				logger.PrintfIfVerbose("Login failure: agent=%s authMethod=%s reasonCode=%s", agent, method, failureReason)
-			}
+		if resultErr == nil {
+			return
+		}
+		agent := loginTelemetryAgent(cmd)
+		if agent == "" {
+			return
+		}
+		logger.PrintfIfVerbose("Login failure: agent=%s authMethod=%s reasonCode=%s", agent, method, failureReason)
+		// completeAuthLogin already reported the credential-save failure.
+		if failureReason != loginCredentialSaveFailed {
+			sendLoginFailureTelemetry(cmd, telemetryWrapper, agent, method, failureReason, resultErr)
 		}
 	}()
 	if cmd.Flags().Changed(params.AstAPIKeyFlag) {
@@ -133,15 +140,15 @@ func loginTelemetryAgent(cmd *cobra.Command) string {
 	agent, _ := cmd.Flags().GetString(params.AgentFlag)
 	switch strings.ToLower(strings.TrimSpace(agent)) {
 	case "copilot-cli":
-		return "Copilot-cli"
+		return "Copilot-CLI"
 	case "claude-cli":
-		return "Claude-cli"
+		return "Claude-CLI"
 	case "cursor-cli":
-		return "Cursor-cli"
+		return "Cursor-CLI"
 	case "gemini-cli":
-		return "Gemini-cli"
+		return "Gemini-CLI"
 	case "codex-cli":
-		return "Codex-cli"
+		return "Codex-CLI"
 	default:
 		return ""
 	}
@@ -151,16 +158,47 @@ const loginCredentialSaveFailed = "credential_save_failed"
 
 func completeAuthLogin(cmd *cobra.Command, telemetryWrapper wrappers.TelemetryWrapper, credential, accessToken, authMethod string) error {
 	err := persistLogin(cmd, credential)
-	sendLoginTelemetry(cmd, telemetryWrapper, accessToken, authMethod, err != nil)
+	sendLoginTelemetry(cmd, telemetryWrapper, accessToken, authMethod, err)
 	return err
 }
 
-func sendLoginTelemetry(cmd *cobra.Command, telemetryWrapper wrappers.TelemetryWrapper, accessToken, authMethod string, saveFailed bool) {
+func sendLoginTelemetry(cmd *cobra.Command, telemetryWrapper wrappers.TelemetryWrapper, accessToken, authMethod string, saveErr error) {
 	agent := loginTelemetryAgent(cmd)
 	if telemetryWrapper == nil || agent == "" || accessToken == "" {
 		return
 	}
 	wrappers.CacheAuthenticatedAccessToken(accessToken)
+	data, attrs := loginTelemetryData(cmd, agent, authMethod)
+	if saveErr != nil {
+		data.Status = hooktelemetry.StatusFailure
+		data.StatusResult = hooktelemetry.FailureResult("Authentication", loginCredentialSaveFailed, hooktelemetry.ErrorCode(saveErr))
+		attrs["reasonCode"] = loginCredentialSaveFailed
+	} else {
+		data.SessionID = wrappers.GetSessionID()
+	}
+	if err := telemetryWrapper.SendAIDataToLog(data); err != nil {
+		logger.PrintIfVerbose("Failed to send authentication telemetry: " + err.Error())
+	}
+}
+
+// sendLoginFailureTelemetry reports a sign-in that never produced a token. It is best effort: the hook
+// telemetry transport only has a token cached from an earlier login, and without one the send fails
+// without a network call.
+func sendLoginFailureTelemetry(cmd *cobra.Command, telemetryWrapper wrappers.TelemetryWrapper, agent, authMethod, reason string, loginErr error) {
+	if telemetryWrapper == nil {
+		return
+	}
+	data, attrs := loginTelemetryData(cmd, agent, authMethod)
+	data.Status = hooktelemetry.StatusFailure
+	data.StatusResult = hooktelemetry.FailureResult("Authentication", reason, hooktelemetry.ErrorCode(loginErr))
+	attrs["reasonCode"] = reason
+	if err := telemetryWrapper.SendAIDataToLog(data); err != nil {
+		logger.PrintIfVerbose("Failed to send authentication failure telemetry: " + err.Error())
+	}
+}
+
+// loginTelemetryData builds the successful authentication event; callers adjust it for failures.
+func loginTelemetryData(cmd *cobra.Command, agent, authMethod string) (*wrappers.DataForAITelemetry, wrappers.EventAttributes) {
 	attrs := wrappers.EventAttributes{"authMethod": authMethod}
 	agentSessionID, _ := cmd.Flags().GetString(params.AIAgentSessionIDFlag)
 	agentSessionID = strings.TrimSpace(agentSessionID)
@@ -177,30 +215,32 @@ func sendLoginTelemetry(cmd *cobra.Command, telemetryWrapper wrappers.TelemetryW
 	if pluginVersion == "" {
 		pluginVersion = strings.TrimSpace(os.Getenv(params.CxPluginVersionEnv))
 	}
+	// The developer runs the API-key login in their own terminal, where neither flags nor the
+	// plugin's environment carry the versions; the plugin records them in its context file.
+	if agentVersion == "" || pluginVersion == "" {
+		pluginContext := hooktelemetry.PluginContext(agent)
+		if agentVersion == "" {
+			agentVersion = pluginContext["agentVersion"]
+		}
+		if pluginVersion == "" {
+			pluginVersion = pluginContext["cxPluginVersion"]
+		}
+	}
 	data := &wrappers.DataForAITelemetry{
 		Type:             authenticationEventType,
 		SubType:          authenticationEventType,
-		Status:           telemetrySuccessStatus,
+		Status:           hooktelemetry.StatusSuccess,
 		StatusResult:     "Authentication successful.",
 		Agent:            agent,
 		AgentVersion:     agentVersion,
 		CxPluginVersion:  pluginVersion,
-		AIProvider:       strings.TrimSuffix(agent, "-cli"),
+		AIProvider:       strings.TrimSuffix(agent, "-CLI"),
 		AiAgentSessionId: agentSessionID,
 		PluginType:       "CLI",
 		UniqueID:         wrappers.GetUniqueID(),
 		EventAttributes:  &attrs,
 	}
-	if saveFailed {
-		data.Status = hooktelemetry.StatusFailure
-		data.StatusResult = "Authenticated but could not save the credential."
-		attrs["reasonCode"] = loginCredentialSaveFailed
-	} else {
-		data.SessionID = wrappers.GetSessionID()
-	}
-	if err := telemetryWrapper.SendAIDataToLog(data); err != nil {
-		logger.PrintIfVerbose("Failed to send authentication telemetry: " + err.Error())
-	}
+	return data, attrs
 }
 
 // connectionFlagsProvided reports whether any connection detail was passed as a flag.

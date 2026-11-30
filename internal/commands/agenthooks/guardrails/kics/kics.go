@@ -8,7 +8,6 @@ import (
 
 	agenthooks "github.com/Checkmarx/ast-cx-hooks"
 	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/hooktelemetry"
-	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/hostenv"
 	"github.com/checkmarx/ast-cli/internal/logger"
 	"github.com/checkmarx/ast-cli/internal/params"
 	"github.com/checkmarx/ast-cli/internal/services/realtimeengine/iacrealtime"
@@ -55,7 +54,7 @@ var BelowThreshold func(severity string) bool
 // verdict. Fail-open on infrastructure errors (Docker unavailable, image pull fail, panic),
 // returning a skippedNote so the skipped check is visible.
 func ScanFileEdit(ev *agenthooks.FileEditEvent, svc *Scanner, telemetryWrapper wrappers.TelemetryWrapper, agent string) (blocked bool, reason, context, note, severity string) {
-	findingCount := 0
+	scanned := false
 	var severities []string
 
 	defer func() {
@@ -67,7 +66,9 @@ func ScanFileEdit(ev *agenthooks.FileEditEvent, svc *Scanner, telemetryWrapper w
 			note = skippedNote(ev.FilePath, fmt.Errorf("internal error: %v", r))
 			severity = ""
 		}
-		logKicsTelemetry(telemetryWrapper, agent, ev.SessionID, ev.WorkDir, findingCount, severities)
+		if scanned {
+			hooktelemetry.LogScan(telemetryWrapper, agent, "IaC", ev.SessionID, ev.WorkDir, severities)
+		}
 	}()
 
 	if !isSupportedByKICS(ev.FilePath) {
@@ -99,13 +100,14 @@ func ScanFileEdit(ev *agenthooks.FileEditEvent, svc *Scanner, telemetryWrapper w
 		return false, "", "", skippedNote(ev.FilePath, err), ""
 	}
 	if len(newResults) == 0 {
+		scanned = true
 		return false, "", "", "", ""
 	}
 
 	// For new files (no original content), every finding is new
 	if originalContent == "" {
 		detected := newResults
-		findingCount = len(detected)
+		scanned = true
 		severities = resultSeverities(detected)
 		newResults = aboveThreshold(newResults)
 		if len(newResults) == 0 {
@@ -134,7 +136,7 @@ func ScanFileEdit(ev *agenthooks.FileEditEvent, svc *Scanner, telemetryWrapper w
 
 	// Telemetry reports what was DETECTED; the threshold only decides what is denied.
 	detected := NewFindings(origResults, newResults)
-	findingCount = len(detected)
+	scanned = true
 	severities = resultSeverities(detected)
 	newFindings := aboveThreshold(detected)
 	if len(newFindings) == 0 {
@@ -192,35 +194,6 @@ func highestSeverity(findings []iacrealtime.IacRealtimeResult) string {
 		}
 	}
 	return best
-}
-
-// logKicsTelemetry sends a telemetry event for KICS scan results.
-// Called once after KICS scan is performed with the actual finding count.
-func logKicsTelemetry(telemetryWrapper wrappers.TelemetryWrapper, agent, sessionID, workDir string, totalCount int, severities []string) {
-	if telemetryWrapper == nil || totalCount == 0 {
-		return
-	}
-
-	severity, statusResult := hooktelemetry.ScanSeveritySummary(severities)
-	telemetryData := &wrappers.DataForAITelemetry{
-		Agent:            hostenv.TelemetryAgent(agent),
-		AIProvider:       agent,
-		Engine:           "IaC",
-		TotalCount:       totalCount,
-		UniqueID:         wrappers.GetUniqueID(),
-		Type:             "hooks-detect",
-		SubType:          "scan",
-		ScanType:         "iac",
-		ProblemSeverity:  severity,
-		StatusResult:     statusResult,
-		AiAgentSessionId: sessionID,
-	}
-	hooktelemetry.Enrich(telemetryData, workDir)
-
-	if err := telemetryWrapper.SendAIDataToLog(telemetryData); err != nil {
-		// fail-open: telemetry is best-effort and must never block the guardrail
-		logger.PrintfIfVerbose("kics guardrail: failed to send telemetry: %v", err)
-	}
 }
 
 // skippedNote is what the user sees when the guardrail fails open. Without it a

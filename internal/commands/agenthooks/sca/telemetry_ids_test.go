@@ -46,25 +46,28 @@ func TestLogScan_SendsDetectedCounts(t *testing.T) {
 	}}}
 
 	s.logScan("Claude", "sess", t.TempDir(), nil, nil)
-	if len(sent) != 0 {
-		t.Fatal("a clean scan sends nothing")
+	if len(sent) != 1 {
+		t.Fatalf("a clean scan must send one event, got %d", len(sent))
+	}
+	if clean := sent[0]; clean.TotalCount != 0 || clean.ProblemSeverity != "" || clean.APIVersion != hooktelemetry.APIVersionV2 {
+		t.Fatalf("unexpected clean scan event: %+v", clean)
 	}
 
 	mal := []ossrealtime.OssPackage{{PackageName: "evil", Status: statusMalicious}}
 	vuln := []ossrealtime.OssPackage{{PackageName: "lodash", Vulnerabilities: []ossrealtime.Vulnerability{
 		{CVE: "CVE-1", Severity: "High"}, {CVE: "CVE-2", Severity: "Low"}}}}
 	s.logScan("Claude", "sess", t.TempDir(), mal, vuln)
-	if len(sent) != 1 {
-		t.Fatalf("expected one scan event, got %d", len(sent))
+	if len(sent) != 2 {
+		t.Fatalf("expected two scan events, got %d", len(sent))
 	}
-	d := sent[0]
-	if d.Type != "hooks-detect" || d.Engine != "oss" || d.ScanType != "oss" || d.Agent != "Claude-cli" || d.TotalCount != 3 {
+	d := sent[1]
+	if d.Type != "hooks-detect" || d.Engine != "oss" || d.ScanType != "oss" || d.Agent != "Claude-CLI" || d.TotalCount != 3 {
 		t.Fatalf("unexpected event: %+v", d)
 	}
 	if d.ProblemSeverity != "Critical" {
 		t.Fatalf("unexpected problemSeverity %q", d.ProblemSeverity)
 	}
-	if d.StatusResult != "Critical=1,High=1,Medium=0,Low=1,Info=0" {
+	if d.StatusResult != "Critical=1, High=1, Medium=0, Low=1, Info=0" {
 		t.Fatalf("unexpected statusResult %q", d.StatusResult)
 	}
 

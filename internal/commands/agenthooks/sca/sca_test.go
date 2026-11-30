@@ -256,7 +256,7 @@ func TestDenyVulnerable_EmitsProvenanceOptionalFlags(t *testing.T) {
 		{PackageManager: "npm", PackageName: "axios", PackageVersion: "0.21.0"},
 	}
 	_, remediation := DenyVulnerable(pkgs, "", "Cursor", "sess-9")
-	want := ` --optional-flags "aiProvider=Cursor;agent=Cursor-cli;aiAgentSessionId=sess-9"`
+	want := ` --optional-flags "aiProvider=Cursor;agent=Cursor-CLI;aiAgentSessionId=sess-9"`
 	if !strings.Contains(remediation, want) {
 		t.Errorf("expected provenance flags %q in ignore command, got %q", want, remediation)
 	}

@@ -4,9 +4,7 @@ import (
 	"os"
 
 	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/hooktelemetry"
-	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/hostenv"
 	"github.com/checkmarx/ast-cli/internal/services/realtimeengine/ossrealtime"
-	"github.com/checkmarx/ast-cli/internal/wrappers"
 )
 
 // BelowThreshold is set by the hook dispatcher and reports whether a finding's severity is under the
@@ -23,12 +21,14 @@ var BelowThreshold func(severity string) bool
 func (s *Scanner) CheckBashInstall(command, workDir, agent, sessionID string) (finding, remediation, severity string) {
 	s.workDir = workDir
 	for _, req := range ParseInstall(command) {
-		mal, vuln, err := s.scanRequest(req, workDir)
+		mal, vuln, scanned, err := s.scanRequest(req, workDir)
 		if err != nil {
 			hooktelemetry.LogScanFailure(s.Telemetry, agent, hooktelemetry.EngineOSS, sessionID, workDir, err)
 			continue
 		}
-		s.logScan(agent, sessionID, workDir, mal, vuln)
+		if scanned {
+			s.logScan(agent, sessionID, workDir, mal, vuln)
+		}
 		if f, r, sev := denyFrom(mal, vuln, workDir, agent, sessionID); f != "" {
 			return f, r, sev
 		}
@@ -36,18 +36,21 @@ func (s *Scanner) CheckBashInstall(command, workDir, agent, sessionID string) (f
 	return "", "", ""
 }
 
-func (s *Scanner) scanRequest(req InstallRequest, workDir string) (malicious, vulnerable []ossrealtime.OssPackage, err error) {
+// scanRequest scans one install request. scanned is false when there was nothing to scan.
+func (s *Scanner) scanRequest(req InstallRequest, workDir string) (malicious, vulnerable []ossrealtime.OssPackage, scanned bool, err error) {
 	if req.ManifestRef != "" {
 		path := resolveRef(req.ManifestRef, workDir)
 		if _, statErr := os.Stat(path); statErr != nil {
-			return nil, nil, nil
+			return nil, nil, false, nil
 		}
-		return s.ScanFile(path)
+		malicious, vulnerable, err = s.ScanFile(path)
+		return malicious, vulnerable, true, err
 	}
 	if len(req.Packages) == 0 {
-		return nil, nil, nil
+		return nil, nil, false, nil
 	}
-	return s.ScanPackages(req.Manager.Format(), req.Packages)
+	malicious, vulnerable, err = s.ScanPackages(req.Manager.Format(), req.Packages)
+	return malicious, vulnerable, true, err
 }
 
 // CheckManifestEdit is the entry point for the pre-file-edit guardrail. It
@@ -96,13 +99,10 @@ func denyFrom(malicious, vulnerable []ossrealtime.OssPackage, workDir, agent, se
 	return "", "", ""
 }
 
-// logScan sends the SCA scan (hooks-detect) event: every detected CVE counted by severity, plus one
-// Critical per malicious package. Like the other engines it reports what was DETECTED (the severity
-// threshold only decides the deny) and sends nothing for a clean scan. Fail-open.
+// logScan sends the SCA scan (hooks-detect) event for a completed scan: every detected CVE counted by
+// severity, plus one Critical per malicious package. Like the other engines it reports what was
+// DETECTED (the severity threshold only decides the deny), a clean scan included. Fail-open.
 func (s *Scanner) logScan(agent, sessionID, workDir string, malicious, vulnerable []ossrealtime.OssPackage) {
-	if s.Telemetry == nil {
-		return
-	}
 	severities := make([]string, 0, len(malicious))
 	for range malicious {
 		severities = append(severities, "Critical")
@@ -112,25 +112,7 @@ func (s *Scanner) logScan(agent, sessionID, workDir string, malicious, vulnerabl
 			severities = append(severities, v.Severity)
 		}
 	}
-	if len(severities) == 0 {
-		return
-	}
-	severity, statusResult := hooktelemetry.ScanSeveritySummary(severities)
-	data := &wrappers.DataForAITelemetry{
-		Agent:            hostenv.TelemetryAgent(agent),
-		AIProvider:       agent,
-		Engine:           hooktelemetry.EngineOSS,
-		TotalCount:       len(severities),
-		UniqueID:         wrappers.GetUniqueID(),
-		Type:             "hooks-detect",
-		SubType:          "scan",
-		ScanType:         hooktelemetry.EngineOSS,
-		ProblemSeverity:  severity,
-		StatusResult:     statusResult,
-		AiAgentSessionId: sessionID,
-	}
-	hooktelemetry.Enrich(data, workDir)
-	_ = s.Telemetry.SendAIDataToLog(data)
+	hooktelemetry.LogScan(s.Telemetry, agent, hooktelemetry.EngineOSS, sessionID, workDir, severities)
 }
 
 // maliciousPackageIDs identifies denied malicious packages as name@version (they have no CVE),

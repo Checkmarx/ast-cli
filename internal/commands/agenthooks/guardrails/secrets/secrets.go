@@ -5,7 +5,6 @@ import (
 
 	agenthooks "github.com/Checkmarx/ast-cx-hooks"
 	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/hooktelemetry"
-	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/hostenv"
 	"github.com/checkmarx/ast-cli/internal/logger"
 	"github.com/checkmarx/ast-cli/internal/services/realtimeengine/ignore"
 	"github.com/checkmarx/ast-cli/internal/services/realtimeengine/secretsrealtime"
@@ -36,7 +35,7 @@ func ScanFileEdit(ev *agenthooks.FileEditEvent, svc *Scanner, telemetryWrapper w
 		return false, "", "", ""
 	}
 
-	findingCount := 0
+	scanned := false
 	var severities []string
 	defer func() {
 		if r := recover(); r != nil {
@@ -46,7 +45,9 @@ func ScanFileEdit(ev *agenthooks.FileEditEvent, svc *Scanner, telemetryWrapper w
 			context = ""
 			severity = ""
 		}
-		logSecretsTelemetry(telemetryWrapper, agent, ev.SessionID, ev.WorkDir, findingCount, severities)
+		if scanned {
+			hooktelemetry.LogScan(telemetryWrapper, agent, "Secrets", ev.SessionID, ev.WorkDir, severities)
+		}
 	}()
 
 	newContent, originalContent, ok := proposedContent(ev.FilePath, ev.Changes)
@@ -65,6 +66,7 @@ func ScanFileEdit(ev *agenthooks.FileEditEvent, svc *Scanner, telemetryWrapper w
 		return false, "", "", ""
 	}
 	if len(newResults) == 0 {
+		scanned = true
 		return false, "", "", ""
 	}
 
@@ -78,13 +80,14 @@ func ScanFileEdit(ev *agenthooks.FileEditEvent, svc *Scanner, telemetryWrapper w
 		}
 		findings = NewFindings(origResults, newResults)
 		if len(findings) == 0 {
+			scanned = true
 			return false, "", "", ""
 		}
 	}
 
 	// Telemetry reports what was DETECTED; the threshold only decides what is denied.
 	detected := findings
-	findingCount = len(detected)
+	scanned = true
 	for i := range detected {
 		severities = append(severities, detected[i].Severity)
 	}
@@ -127,32 +130,6 @@ func highestSeverity(findings []secretsrealtime.SecretsRealtimeResult) string {
 		}
 	}
 	return best
-}
-
-func logSecretsTelemetry(telemetryWrapper wrappers.TelemetryWrapper, agent, sessionID, workDir string, totalCount int, severities []string) {
-	if telemetryWrapper == nil || totalCount == 0 {
-		return
-	}
-
-	severity, statusResult := hooktelemetry.ScanSeveritySummary(severities)
-	telemetryData := &wrappers.DataForAITelemetry{
-		Agent:            hostenv.TelemetryAgent(agent),
-		AIProvider:       agent,
-		Engine:           "Secrets",
-		TotalCount:       totalCount,
-		UniqueID:         wrappers.GetUniqueID(),
-		Type:             "hooks-detect",
-		SubType:          "scan",
-		ScanType:         "secrets",
-		ProblemSeverity:  severity,
-		StatusResult:     statusResult,
-		AiAgentSessionId: sessionID,
-	}
-	hooktelemetry.Enrich(telemetryData, workDir)
-
-	if err := telemetryWrapper.SendAIDataToLog(telemetryData); err != nil {
-		logger.PrintfIfVerbose("secrets guardrail: failed to send telemetry: %v", err)
-	}
 }
 
 // existingIgnoreFilePath returns the realtime ignore-file path anchored at workDir only

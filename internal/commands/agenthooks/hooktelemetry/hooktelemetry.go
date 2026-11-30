@@ -8,8 +8,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -27,16 +29,29 @@ import (
 
 const (
 	// StatusSuccess is the status sent for an event whose operation completed.
-	StatusSuccess = "success"
+	StatusSuccess = "Success"
 	// StatusFailure is the status of an operation that could not complete.
-	StatusFailure = "failure"
+	StatusFailure = "Failure"
 	// EngineOSS identifies dependency scan, remediation, and ignore events.
 	EngineOSS = "oss"
 	// RemediationModeSelfHealing marks a remediation driven by a hook deny (the agent fixes its own edit).
 	RemediationModeSelfHealing = "SelfHealing"
+	// RemediationSucceeded is the design's statusResult for a successful remediation event.
+	RemediationSucceeded = "Remediation completed successfully."
+	// ErrorCodeNone is the error code of a failure that has no underlying error.
+	ErrorCodeNone = "None"
+	// APIVersionV2 marks scan events whose severity counts are in statusResult.
+	APIVersionV2 = "v2"
+
+	scanEventType    = "hooks-detect"
+	scanEventSubType = "scan"
+	errorCodeUnknown = "Unknown"
 
 	remoteName      = "origin"
 	schemeSeparator = "://"
+
+	pluginContextFile     = "cx_telemetry_context"
+	pluginContextMaxBytes = 4096
 )
 
 // severityOrder is the order severities appear in a scan event's statusResult.
@@ -130,6 +145,57 @@ func Enrich(data *wrappers.DataForAITelemetry, workDir string) {
 	}
 }
 
+// FailureResult is the design's statusResult for a failed operation:
+// "<operation> failed. Reason: <reason>, Error Code: <code>".
+func FailureResult(operation, reason, code string) string {
+	return fmt.Sprintf("%s failed. Reason: %s, Error Code: %s", operation, reason, code)
+}
+
+// ErrorCode names the cause of err for a failure statusResult: the gRPC status code when there is
+// one, DeadlineExceeded for a timeout, otherwise Unknown.
+func ErrorCode(err error) string {
+	if err == nil {
+		return ErrorCodeNone
+	}
+	var networkError net.Error
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &networkError) && networkError.Timeout()) {
+		return codes.DeadlineExceeded.String()
+	}
+	if s, ok := status.FromError(err); ok && s.Code() != codes.Unknown {
+		return s.Code().String()
+	}
+	return errorCodeUnknown
+}
+
+func scanAttributes(sessionID string) wrappers.EventAttributes {
+	attrs := wrappers.EventAttributes{"apiVersion": APIVersionV2}
+	if sessionID != "" {
+		attrs["aiAgentSessionId"] = sessionID
+	}
+	return attrs
+}
+
+// LogScan reports a completed scan. Every completed scan is reported, a clean one too: the counts per
+// severity go in statusResult ("Critical=0, High=0, ...") and the highest detected severity in
+// problemSeverity. Fail-open.
+func LogScan(telemetry wrappers.TelemetryWrapper, agent, engine, sessionID, workDir string, severities []string) {
+	if telemetry == nil {
+		return
+	}
+	severity, statusResult := ScanSeveritySummary(severities)
+	attrs := scanAttributes(sessionID)
+	data := &wrappers.DataForAITelemetry{
+		Type: scanEventType, SubType: scanEventSubType, APIVersion: APIVersionV2,
+		AIProvider: agent, Agent: hostenv.TelemetryAgent(agent),
+		Engine: engine, ScanType: strings.ToLower(engine),
+		TotalCount: len(severities), ProblemSeverity: severity, StatusResult: statusResult,
+		UniqueID: wrappers.GetUniqueID(), AiAgentSessionId: sessionID,
+		EventAttributes: &attrs,
+	}
+	Enrich(data, workDir)
+	_ = telemetry.SendAIDataToLog(data)
+}
+
 // LogScanFailure reports an attempted scan that did not produce results. V2 scan events can
 // carry a failure status without a finding count or severity.
 func LogScanFailure(telemetry wrappers.TelemetryWrapper, agent, engine, sessionID, workDir string, err error) {
@@ -142,21 +208,18 @@ func LogScanFailure(telemetry wrappers.TelemetryWrapper, agent, engine, sessionI
 		strings.Contains(err.Error(), errorconstants.ErrMissingAIFeatureLicense) {
 		return
 	}
+	code := ErrorCode(err)
 	reason := "scanner_error"
-	var networkError net.Error
-	if errors.Is(err, context.DeadlineExceeded) || status.Code(err) == codes.DeadlineExceeded ||
-		(errors.As(err, &networkError) && networkError.Timeout()) {
+	if code == codes.DeadlineExceeded.String() {
 		reason = "scanner_timeout"
 	}
-	attrs := wrappers.EventAttributes{"reasonCode": reason}
-	if sessionID != "" {
-		attrs["aiAgentSessionId"] = sessionID
-	}
+	attrs := scanAttributes(sessionID)
+	attrs["reasonCode"] = reason
 	data := &wrappers.DataForAITelemetry{
-		Type: "hooks-detect", SubType: "scan", APIVersion: "v2",
+		Type: scanEventType, SubType: scanEventSubType, APIVersion: APIVersionV2,
 		AIProvider: agent, Agent: hostenv.TelemetryAgent(agent),
 		Engine: engine, ScanType: strings.ToLower(engine),
-		Status: StatusFailure, StatusResult: "Scanner did not complete.",
+		Status: StatusFailure, StatusResult: FailureResult("Scan", reason, code),
 		UniqueID: wrappers.GetUniqueID(), AiAgentSessionId: sessionID,
 		EventAttributes: &attrs,
 	}
@@ -184,7 +247,57 @@ func ScanSeveritySummary(severities []string) (highest, statusResult string) {
 		}
 		parts = append(parts, fmt.Sprintf("%s=%d", s, count))
 	}
-	return highest, strings.Join(parts, ",")
+	return highest, strings.Join(parts, ", ")
+}
+
+// pluginStateDirs maps a telemetry agent label to the Dev Assist plugin's state directory under
+// ~/.checkmarx/agent-logs, where the plugin keeps its cx_telemetry_context file.
+var pluginStateDirs = map[string]string{
+	"claude-cli":     "claude",
+	"copilot-cli":    "copilot-cli",
+	"copilot-vscode": "copilot-cli",
+	"cursor-cli":     "cursor",
+	"codex-cli":      "codex",
+	"gemini-cli":     "gemini-cli",
+}
+
+var pluginContextKeys = map[string]string{
+	"CX_AGENT_VERSION":  "agentVersion",
+	"CX_PLUGIN_VERSION": "cxPluginVersion",
+	"CX_PLUGIN_TYPE":    "pluginType",
+}
+
+// PluginContext reads the agent version, plugin version and plugin type that the Dev Assist plugin
+// for agent (a telemetry agent label such as Claude-CLI) last recorded. Commands the agent runs from
+// its own shell do not get them through the environment. Keys are agentVersion, cxPluginVersion and
+// pluginType; an unknown agent, a missing file, or an unsafe value yields no entry.
+func PluginContext(agent string) map[string]string {
+	values := map[string]string{}
+	leaf, ok := pluginStateDirs[strings.ToLower(strings.TrimSpace(agent))]
+	if !ok {
+		return values
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return values
+	}
+	f, err := os.Open(filepath.Join(home, ".checkmarx", "agent-logs", leaf, pluginContextFile))
+	if err != nil {
+		return values
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, pluginContextMaxBytes+1))
+	if err != nil || len(raw) > pluginContextMaxBytes {
+		return values
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		key, value, found := strings.Cut(strings.TrimSpace(line), "=")
+		field, known := pluginContextKeys[key]
+		if found && known && ignoreFlagValue.MatchString(value) {
+			values[field] = value
+		}
+	}
+	return values
 }
 
 // RepoURL returns the credential-free "origin" URL of the git repository containing workDir, or "" when
