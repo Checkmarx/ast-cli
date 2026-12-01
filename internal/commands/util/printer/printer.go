@@ -72,11 +72,17 @@ var supportedReportFormats = []string{
 func ValidateReportFormats(value string) error {
 	for _, format := range strings.Split(value, ",") {
 		if !isSupportedReportFormat(format) {
-			return errors.Errorf("Invalid report format %s. Supported formats are: %s",
-				format, strings.Join(supportedReportFormats, ", "))
+			return UnsupportedReportFormatError(format)
 		}
 	}
 	return nil
+}
+
+func UnsupportedReportFormatError(format string) error {
+	if format == "" {
+		return errors.Errorf("Invalid report format: value is empty. Supported formats are: %s", strings.Join(supportedReportFormats, ", "))
+	}
+	return errors.Errorf("Invalid report format %s. Supported formats are: %s", format, strings.Join(supportedReportFormats, ", "))
 }
 
 func isSupportedReportFormat(format string) bool {

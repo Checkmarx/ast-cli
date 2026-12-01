@@ -1590,7 +1590,7 @@ func createReport(format,
 
 		return services.ExportSbomResults(exportWrapper, summaryRpt, summary, formatSbomOptions)
 	}
-	return fmt.Errorf("bad report format %s", format)
+	return printer.UnsupportedReportFormatError(format)
 }
 
 func createTargetName(targetFile, targetPath, targetType string) string {
