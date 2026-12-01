@@ -976,10 +976,10 @@ func printPoliciesSummary(summary *wrappers.ResultSummary, ignorePolicyFlagOmit 
 			printWarningIfIgnorePolicyOmiited()
 		}
 		if summary.Policies.BreakBuild {
-			fmt.Printf("            Policy Evaluation Outcome: Block the build.\n            Below are the Policy  & Rule Details:                   \n")
+			fmt.Printf("            Policy Evaluation Outcome: Block the build. Below are the Policy  & Rule Details:                   \n")
 			fmt.Printf("            Policy Management Violation - Break Build Enabled:                     \n")
 		} else {
-			fmt.Printf("            Policy Evaluation Outcome: Allow the build to pass.\n            Below are the Policy  & Rule Details:                   \n")
+			fmt.Printf("            Policy Evaluation Outcome: Allow the build to pass. Below are the Policy  & Rule Details:                   \n")
 			fmt.Printf("            Policy Management Violation:                     \n")
 		}
 		for _, police := range summary.Policies.Policies {
