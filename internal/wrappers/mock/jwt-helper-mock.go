@@ -86,8 +86,8 @@ func (*JWTMockWrapper) ExtractTenantIDFromToken() (tenantID string, err error) {
 	return "test-tenant-id", nil
 }
 
-// CheckPermissionByAccessToken mock for tests
-func (j *JWTMockWrapper) CheckPermissionByAccessToken(resourceID, action, resourceType string) (permission bool, err error) {
+// CheckPermission mock for tests
+func (j *JWTMockWrapper) CheckPermission(resourceID, action, resourceType string) (permission bool, err error) {
 	if j.CustomCheckPermission != nil {
 		return j.CustomCheckPermission(resourceID, action, resourceType)
 	}

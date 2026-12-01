@@ -44,10 +44,10 @@ func stubPermissionRequest(t *testing.T, statusCode int, body string, sendErr er
 	return captured
 }
 
-func TestCheckPermissionByAccessToken_AccessGranted(t *testing.T) {
+func TestCheckPermission_AccessGranted(t *testing.T) {
 	captured := stubPermissionRequest(t, http.StatusOK, `{"accessGranted":true}`, nil)
 
-	granted, err := (&JWTStruct{}).CheckPermissionByAccessToken("tenant-id", "override-policy-management", PermissionResourceTypeGlobal)
+	granted, err := (&JWTStruct{}).CheckPermission("tenant-id", "override-policy-management", PermissionResourceTypeGlobal)
 
 	assert.NilError(t, err)
 	assert.Assert(t, granted)
@@ -55,16 +55,16 @@ func TestCheckPermissionByAccessToken_AccessGranted(t *testing.T) {
 	assert.Assert(t, captured.auth)
 }
 
-func TestCheckPermissionByAccessToken_AccessDenied(t *testing.T) {
+func TestCheckPermission_AccessDenied(t *testing.T) {
 	stubPermissionRequest(t, http.StatusOK, `{"accessGranted":false}`, nil)
 
-	granted, err := (&JWTStruct{}).CheckPermissionByAccessToken("tenant-id", "override-policy-management", PermissionResourceTypeGlobal)
+	granted, err := (&JWTStruct{}).CheckPermission("tenant-id", "override-policy-management", PermissionResourceTypeGlobal)
 
 	assert.NilError(t, err)
 	assert.Assert(t, !granted)
 }
 
-func TestCheckPermissionByAccessToken_BuildsQuery(t *testing.T) {
+func TestCheckPermission_BuildsQuery(t *testing.T) {
 	tests := []struct {
 		name         string
 		resourceID   string
@@ -80,7 +80,7 @@ func TestCheckPermissionByAccessToken_BuildsQuery(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			captured := stubPermissionRequest(t, http.StatusOK, `{"accessGranted":true}`, nil)
 
-			_, err := (&JWTStruct{}).CheckPermissionByAccessToken(tt.resourceID, tt.action, tt.resourceType)
+			_, err := (&JWTStruct{}).CheckPermission(tt.resourceID, tt.action, tt.resourceType)
 
 			assert.NilError(t, err)
 			assert.Assert(t, strings.HasPrefix(captured.path, "api/access-management/has-access?"))
@@ -94,10 +94,10 @@ func TestCheckPermissionByAccessToken_BuildsQuery(t *testing.T) {
 	}
 }
 
-func TestCheckPermissionByAccessToken_TrimsParameters(t *testing.T) {
+func TestCheckPermission_TrimsParameters(t *testing.T) {
 	captured := stubPermissionRequest(t, http.StatusOK, `{"accessGranted":true}`, nil)
 
-	_, err := (&JWTStruct{}).CheckPermissionByAccessToken("  tenant-1 ", " act ", " tenant ")
+	_, err := (&JWTStruct{}).CheckPermission("  tenant-1 ", " act ", " tenant ")
 
 	assert.NilError(t, err)
 	parsed, parseErr := url.Parse(captured.path)
@@ -107,7 +107,7 @@ func TestCheckPermissionByAccessToken_TrimsParameters(t *testing.T) {
 	assert.Equal(t, parsed.Query().Get("resource-type"), "tenant")
 }
 
-func TestCheckPermissionByAccessToken_MissingParameters(t *testing.T) {
+func TestCheckPermission_MissingParameters(t *testing.T) {
 	tests := []struct {
 		name         string
 		resourceID   string
@@ -123,7 +123,7 @@ func TestCheckPermissionByAccessToken_MissingParameters(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			captured := stubPermissionRequest(t, http.StatusOK, `{"accessGranted":true}`, nil)
 
-			granted, err := (&JWTStruct{}).CheckPermissionByAccessToken(tt.resourceID, tt.action, tt.resourceType)
+			granted, err := (&JWTStruct{}).CheckPermission(tt.resourceID, tt.action, tt.resourceType)
 
 			assert.ErrorContains(t, err, "required")
 			assert.Assert(t, !granted)
@@ -132,12 +132,12 @@ func TestCheckPermissionByAccessToken_MissingParameters(t *testing.T) {
 	}
 }
 
-func TestCheckPermissionByAccessToken_HTTPStatusErrors(t *testing.T) {
+func TestCheckPermission_HTTPStatusErrors(t *testing.T) {
 	for _, status := range []int{http.StatusBadRequest, http.StatusNotFound, http.StatusInternalServerError, http.StatusUnauthorized} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			stubPermissionRequest(t, status, `{"message":"failure","type":"ERROR","code":1}`, nil)
 
-			granted, err := (&JWTStruct{}).CheckPermissionByAccessToken("id", "action", PermissionResourceTypeGlobal)
+			granted, err := (&JWTStruct{}).CheckPermission("id", "action", PermissionResourceTypeGlobal)
 
 			assert.ErrorContains(t, err, "status code")
 			assert.Assert(t, !granted)
@@ -145,21 +145,21 @@ func TestCheckPermissionByAccessToken_HTTPStatusErrors(t *testing.T) {
 	}
 }
 
-func TestCheckPermissionByAccessToken_TransportError(t *testing.T) {
+func TestCheckPermission_TransportError(t *testing.T) {
 	stubPermissionRequest(t, 0, "", errors.New("connection refused"))
 
-	granted, err := (&JWTStruct{}).CheckPermissionByAccessToken("id", "action", PermissionResourceTypeGlobal)
+	granted, err := (&JWTStruct{}).CheckPermission("id", "action", PermissionResourceTypeGlobal)
 
 	assert.ErrorContains(t, err, "connection refused")
 	assert.Assert(t, !granted)
 }
 
-func TestCheckPermissionByAccessToken_InvalidResponseBody(t *testing.T) {
+func TestCheckPermission_InvalidResponseBody(t *testing.T) {
 	for name, body := range map[string]string{"malformed json": `{not json`, "empty body": ``} {
 		t.Run(name, func(t *testing.T) {
 			stubPermissionRequest(t, http.StatusOK, body, nil)
 
-			granted, err := (&JWTStruct{}).CheckPermissionByAccessToken("id", "action", PermissionResourceTypeGlobal)
+			granted, err := (&JWTStruct{}).CheckPermission("id", "action", PermissionResourceTypeGlobal)
 
 			assert.ErrorContains(t, err, "parse")
 			assert.Assert(t, !granted)
@@ -167,10 +167,10 @@ func TestCheckPermissionByAccessToken_InvalidResponseBody(t *testing.T) {
 	}
 }
 
-func TestCheckPermissionByAccessToken_MissingAccessGrantedFieldDeniesAccess(t *testing.T) {
+func TestCheckPermission_MissingAccessGrantedFieldDeniesAccess(t *testing.T) {
 	stubPermissionRequest(t, http.StatusOK, `{}`, nil)
 
-	granted, err := (&JWTStruct{}).CheckPermissionByAccessToken("id", "action", PermissionResourceTypeGlobal)
+	granted, err := (&JWTStruct{}).CheckPermission("id", "action", PermissionResourceTypeGlobal)
 
 	assert.NilError(t, err)
 	assert.Assert(t, !granted)

@@ -38,7 +38,7 @@ type JWTWrapper interface {
 	IsAllowedEngine(engine string) (bool, error)
 	ExtractTenantFromToken() (tenant string, err error)
 	ExtractTenantIDFromToken() (tenantID string, err error)
-	CheckPermissionByAccessToken(resourceID, action, resourceType string) (permission bool, err error)
+	CheckPermission(resourceID, action, resourceType string) (permission bool, err error)
 }
 
 // Resource types accepted when checking a permission.
@@ -231,8 +231,8 @@ func normalizeTenantID(tenantID string) string {
 	return tenantID
 }
 
-// CheckPermissionByAccessToken checks if the action is granted on the given resource
-func (*JWTStruct) CheckPermissionByAccessToken(resourceID, action, resourceType string) (hasPermission bool, err error) {
+// CheckPermission checks if the action is granted on the given resource
+func (*JWTStruct) CheckPermission(resourceID, action, resourceType string) (hasPermission bool, err error) {
 	resourceID = strings.TrimSpace(resourceID)
 	action = strings.TrimSpace(action)
 	resourceType = strings.TrimSpace(resourceType)

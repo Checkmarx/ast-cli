@@ -18,40 +18,40 @@ func TestExtractTenantIDFromToken(t *testing.T) {
 	assert.Assert(t, tenantID != "")
 }
 
-func TestCheckPermissionByAccessTokenForTenant(t *testing.T) {
+func TestCheckPermissionForTenant(t *testing.T) {
 	jwtWrapper := wrappers.NewJwtWrapper()
 	tenantID, err := jwtWrapper.ExtractTenantIDFromToken()
 	assert.NilError(t, err)
 
-	_, err = jwtWrapper.CheckPermissionByAccessToken(tenantID, overridePolicyManagementAction, wrappers.PermissionResourceTypeGlobal)
+	_, err = jwtWrapper.CheckPermission(tenantID, overridePolicyManagementAction, wrappers.PermissionResourceTypeGlobal)
 
 	assert.NilError(t, err)
 }
 
-func TestCheckPermissionByAccessTokenUnknownActionIsNotGranted(t *testing.T) {
+func TestCheckPermissionUnknownActionIsNotGranted(t *testing.T) {
 	jwtWrapper := wrappers.NewJwtWrapper()
 	tenantID, err := jwtWrapper.ExtractTenantIDFromToken()
 	assert.NilError(t, err)
 
-	granted, err := jwtWrapper.CheckPermissionByAccessToken(tenantID, "non-existing-action-role", wrappers.PermissionResourceTypeGlobal)
+	granted, err := jwtWrapper.CheckPermission(tenantID, "non-existing-action-role", wrappers.PermissionResourceTypeGlobal)
 
 	if err == nil {
 		assert.Assert(t, !granted)
 	}
 }
 
-func TestCheckPermissionByAccessTokenInvalidResourceType(t *testing.T) {
+func TestCheckPermissionInvalidResourceType(t *testing.T) {
 	jwtWrapper := wrappers.NewJwtWrapper()
 	tenantID, err := jwtWrapper.ExtractTenantIDFromToken()
 	assert.NilError(t, err)
 
-	granted, err := jwtWrapper.CheckPermissionByAccessToken(tenantID, overridePolicyManagementAction, "invalid-resource-type")
+	granted, err := jwtWrapper.CheckPermission(tenantID, overridePolicyManagementAction, "invalid-resource-type")
 
 	assert.Assert(t, err != nil)
 	assert.Assert(t, !granted)
 }
 
-func TestCheckPermissionByAccessTokenMissingParameters(t *testing.T) {
+func TestCheckPermissionMissingParameters(t *testing.T) {
 	jwtWrapper := wrappers.NewJwtWrapper()
 
 	for _, args := range [][3]string{
@@ -59,7 +59,7 @@ func TestCheckPermissionByAccessTokenMissingParameters(t *testing.T) {
 		{"tenant", "", wrappers.PermissionResourceTypeGlobal},
 		{"tenant", overridePolicyManagementAction, ""},
 	} {
-		granted, err := jwtWrapper.CheckPermissionByAccessToken(args[0], args[1], args[2])
+		granted, err := jwtWrapper.CheckPermission(args[0], args[1], args[2])
 		assert.Assert(t, err != nil)
 		assert.Assert(t, !granted)
 	}
