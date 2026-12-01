@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	commonParams "github.com/checkmarx/ast-cli/internal/params"
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/spf13/viper"
 	"gotest.tools/assert"
 )
@@ -192,4 +193,34 @@ func TestNormalizeTenantID(t *testing.T) {
 			assert.Equal(t, normalizeTenantID(tt.input), tt.expected)
 		})
 	}
+}
+
+func buildTokenWithClaims(t *testing.T, claims jwt.MapClaims) string {
+	t.Helper()
+	signed, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte("test-secret"))
+	assert.NilError(t, err)
+	return signed
+}
+
+func TestGetTenantIDFromToken(t *testing.T) {
+	t.Run("strips realm prefix", func(t *testing.T) {
+		tenantID, err := GetTenantIDFromToken(buildTokenWithClaims(t, jwt.MapClaims{"tenant_id": "realm::tenant-uuid"}))
+		assert.NilError(t, err)
+		assert.Equal(t, tenantID, "tenant-uuid")
+	})
+	t.Run("keeps plain id", func(t *testing.T) {
+		tenantID, err := GetTenantIDFromToken(buildTokenWithClaims(t, jwt.MapClaims{"tenant_id": "tenant-uuid"}))
+		assert.NilError(t, err)
+		assert.Equal(t, tenantID, "tenant-uuid")
+	})
+	t.Run("missing claim", func(t *testing.T) {
+		tenantID, err := GetTenantIDFromToken(buildTokenWithClaims(t, jwt.MapClaims{"other": "x"}))
+		assert.Assert(t, err != nil)
+		assert.Equal(t, tenantID, "")
+	})
+	t.Run("invalid token", func(t *testing.T) {
+		tenantID, err := GetTenantIDFromToken("not-a-token")
+		assert.Assert(t, err != nil)
+		assert.Equal(t, tenantID, "")
+	})
 }

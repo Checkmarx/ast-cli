@@ -212,7 +212,12 @@ func (*JWTStruct) ExtractTenantIDFromToken() (tenantID string, err error) {
 	if err != nil {
 		return "", err
 	}
-	tenantID, err = ExtractFromTokenClaims(accessToken, tenantIDClaimKey)
+	return GetTenantIDFromToken(accessToken)
+}
+
+// GetTenantIDFromToken returns the tenant id claim of the given token, without the realm prefix
+func GetTenantIDFromToken(accessToken string) (string, error) {
+	tenantID, err := ExtractFromTokenClaims(accessToken, tenantIDClaimKey)
 	if err != nil {
 		return "", err
 	}
