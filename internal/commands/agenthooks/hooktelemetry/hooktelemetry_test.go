@@ -122,6 +122,42 @@ func TestPluginContext(t *testing.T) {
 	assert.Equal(t, len(PluginContext("Cursor-CLI")), 0, "values outside the allowed character set are dropped")
 }
 
+func TestQueueFailedLogin(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	dir := filepath.Join(home, ".checkmarx", "agent-logs", "claude")
+	path := filepath.Join(dir, failedLoginsFile)
+
+	assert.NilError(t, QueueFailedLogin("Claude-CLI", FailedLogin{Method: "APIKey", At: 1}))
+	_, err := os.Stat(path)
+	assert.Assert(t, os.IsNotExist(err), "nothing is kept when the plugin has no state directory")
+
+	assert.NilError(t, os.MkdirAll(dir, 0o755))
+	assert.NilError(t, QueueFailedLogin("Unknown", FailedLogin{Method: "APIKey", At: 1}))
+	_, err = os.Stat(path)
+	assert.Assert(t, os.IsNotExist(err), "nothing is kept for an unknown agent")
+
+	for at := 1; at <= 4; at++ {
+		failure := FailedLogin{Method: "APIKey", Reason: "api_key_authentication_failed", ErrorCode: "Unknown", At: float64(at)}
+		assert.NilError(t, QueueFailedLogin("Claude-CLI", failure))
+	}
+	raw, err := os.ReadFile(path)
+	assert.NilError(t, err)
+	assert.Equal(t, string(raw), `[`+
+		`{"method":"APIKey","reason":"api_key_authentication_failed","errorCode":"Unknown","at":2},`+
+		`{"method":"APIKey","reason":"api_key_authentication_failed","errorCode":"Unknown","at":3},`+
+		`{"method":"APIKey","reason":"api_key_authentication_failed","errorCode":"Unknown","at":4}]`,
+		"only the most recent failures are kept")
+
+	assert.NilError(t, os.WriteFile(path, []byte("not json"), 0o600))
+	assert.NilError(t, QueueFailedLogin("Claude-CLI", FailedLogin{Method: "OAuth", Reason: "browser_authentication_failed", ErrorCode: "Unknown", At: 5}))
+	raw, err = os.ReadFile(path)
+	assert.NilError(t, err)
+	assert.Equal(t, string(raw), `[{"method":"OAuth","reason":"browser_authentication_failed","errorCode":"Unknown","at":5}]`,
+		"an unreadable file is replaced")
+}
+
 func TestEnrich(t *testing.T) {
 	dir := t.TempDir()
 	repo, err := gogit.PlainInit(dir, false)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/MakeNowJust/heredoc"
 	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/hooktelemetry"
@@ -183,20 +184,33 @@ func sendLoginTelemetry(cmd *cobra.Command, telemetryWrapper wrappers.TelemetryW
 
 // sendLoginFailureTelemetry reports a sign-in that never produced a token. It is best effort: auth login
 // runs in a fresh process, while hook telemetry posts through a short-lived in-memory token cache.
-// Seed that cache from any stored credential so a failed re-login can still report the failure.
+// Seed that cache from any stored credential so a failed re-login can still report the failure. A
+// signed-out cx has no token to post with, so a failure it cannot send is left for the agent's Dev
+// Assist plugin to send after the next successful sign-in.
 func sendLoginFailureTelemetry(cmd *cobra.Command, telemetryWrapper wrappers.TelemetryWrapper, agent, authMethod, reason string, loginErr error) {
 	if telemetryWrapper == nil {
 		return
 	}
+	failedAt := time.Now()
 	if token, err := wrappers.GetAccessToken(); err == nil && strings.TrimSpace(token) != "" {
 		wrappers.CacheAuthenticatedAccessToken(token)
 	}
+	errorCode := hooktelemetry.ErrorCode(loginErr)
 	data, attrs := loginTelemetryData(cmd, agent, authMethod)
 	data.Status = hooktelemetry.StatusFailure
-	data.StatusResult = hooktelemetry.FailureResult("Authentication", reason, hooktelemetry.ErrorCode(loginErr))
+	data.StatusResult = hooktelemetry.FailureResult("Authentication", reason, errorCode)
 	attrs["reasonCode"] = reason
 	if err := telemetryWrapper.SendAIDataToLog(data); err != nil {
 		logger.PrintIfVerbose("Failed to send authentication failure telemetry: " + err.Error())
+		failure := hooktelemetry.FailedLogin{
+			Method:    authMethod,
+			Reason:    reason,
+			ErrorCode: errorCode,
+			At:        float64(failedAt.UnixNano()) / float64(time.Second),
+		}
+		if queueErr := hooktelemetry.QueueFailedLogin(agent, failure); queueErr != nil {
+			logger.PrintIfVerbose("Failed to keep the authentication failure for the plugin: " + queueErr.Error())
+		}
 	}
 }
 

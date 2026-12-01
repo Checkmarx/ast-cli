@@ -4,11 +4,13 @@ package commands
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/hooktelemetry"
 	"github.com/checkmarx/ast-cli/internal/credentialstore"
@@ -417,6 +419,55 @@ func TestCompleteAuthLogin_CredentialSaveFailure(t *testing.T) {
 	}
 	if got := viper.GetString(params.SessionIDConfigKey); got != "previous-session" {
 		t.Fatalf("existing session changed: %q", got)
+	}
+}
+
+func TestRunAuthLogin_UnsentFailureIsKeptForThePlugin(t *testing.T) {
+	withTempConfigDir(t)
+	swapCredentialResolver(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	dir := filepath.Join(home, ".checkmarx", "agent-logs", "claude")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	queued := filepath.Join(dir, "cx_failed_logins.json")
+	login := func(sendErr error) {
+		cmd, _, _ := newBufferedCmd()
+		cmd.Flags().String(params.AstAPIKeyFlag, "", "")
+		cmd.Flags().String(params.AgentFlag, params.DefaultAgent, "")
+		for flag, value := range map[string]string{params.AstAPIKeyFlag: "not-a-token", params.AgentFlag: "claude-cli"} {
+			if err := cmd.Flags().Set(flag, value); err != nil {
+				t.Fatal(err)
+			}
+		}
+		telemetry := mock.TelemetryMockWrapper{CustomSendAIDataToLog: func(*wrappers.DataForAITelemetry) error {
+			return sendErr
+		}}
+		if err := runAuthLogin(cmd, telemetry); err == nil {
+			t.Fatal("expected API-key verification to fail")
+		}
+	}
+
+	login(nil)
+	if _, err := os.Stat(queued); !os.IsNotExist(err) {
+		t.Fatalf("a failure cx sent must not be kept for the plugin: %v", err)
+	}
+
+	before := time.Now()
+	login(errors.New("no token"))
+	raw, err := os.ReadFile(queued)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var failures []hooktelemetry.FailedLogin
+	if err := json.Unmarshal(raw, &failures); err != nil {
+		t.Fatal(err)
+	}
+	if len(failures) != 1 || failures[0].Method != "APIKey" || failures[0].Reason != "api_key_authentication_failed" ||
+		failures[0].ErrorCode != "Unknown" || failures[0].At < float64(before.Unix()) {
+		t.Fatalf("unexpected kept failure: %s", raw)
 	}
 }
 

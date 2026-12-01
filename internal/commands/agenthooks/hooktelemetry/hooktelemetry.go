@@ -6,6 +6,7 @@ package hooktelemetry
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -52,6 +53,9 @@ const (
 
 	pluginContextFile     = "cx_telemetry_context"
 	pluginContextMaxBytes = 4096
+
+	failedLoginsFile      = "cx_failed_logins.json"
+	maxQueuedFailedLogins = 3
 )
 
 // severityOrder is the order severities appear in a scan event's statusResult.
@@ -298,6 +302,66 @@ func PluginContext(agent string) map[string]string {
 		}
 	}
 	return values
+}
+
+// FailedLogin is a sign-in failure cx could not send, kept for the agent's Dev Assist plugin.
+type FailedLogin struct {
+	Method    string  `json:"method"`
+	Reason    string  `json:"reason"`
+	ErrorCode string  `json:"errorCode"`
+	At        float64 `json:"at"`
+}
+
+// QueueFailedLogin keeps a sign-in failure that cx could not send, usually because a signed-out cx has
+// no token to post with. The Dev Assist plugin for agent (a telemetry agent label such as Claude-CLI)
+// sends it after the next successful sign-in. Only the most recent failures are kept, and nothing is
+// written for an unknown agent or when the plugin's state directory does not exist.
+func QueueFailedLogin(agent string, failure FailedLogin) error {
+	leaf, ok := pluginStateDirs[strings.ToLower(strings.TrimSpace(agent))]
+	if !ok {
+		return nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(home, ".checkmarx", "agent-logs", leaf)
+	if info, statErr := os.Stat(dir); statErr != nil || !info.IsDir() {
+		return nil
+	}
+	path := filepath.Join(dir, failedLoginsFile)
+	var failures []FailedLogin
+	if f, openErr := os.Open(path); openErr == nil {
+		raw, readErr := io.ReadAll(io.LimitReader(f, pluginContextMaxBytes+1))
+		_ = f.Close()
+		if readErr == nil && len(raw) <= pluginContextMaxBytes && json.Unmarshal(raw, &failures) != nil {
+			failures = nil
+		}
+	}
+	failures = append(failures, failure)
+	if len(failures) > maxQueuedFailedLogins {
+		failures = failures[len(failures)-maxQueuedFailedLogins:]
+	}
+	raw, err := json.Marshal(failures)
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, failedLoginsFile+".*.tmp")
+	if err != nil {
+		return err
+	}
+	_, writeErr := tmp.Write(raw)
+	closeErr := tmp.Close()
+	if writeErr == nil {
+		writeErr = closeErr
+	}
+	if writeErr == nil {
+		writeErr = os.Rename(tmp.Name(), path)
+	}
+	if writeErr != nil {
+		_ = os.Remove(tmp.Name())
+	}
+	return writeErr
 }
 
 // RepoURL returns the credential-free "origin" URL of the git repository containing workDir, or "" when
