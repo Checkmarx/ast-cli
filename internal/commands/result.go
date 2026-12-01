@@ -529,6 +529,9 @@ func validateExitCodeScanTypes(scanTypes string) error {
 	scanTypeSlice := strings.Split(scanTypes, ",")
 	for _, scanType := range scanTypeSlice {
 		lowered := strings.ToLower(strings.TrimSpace(scanType))
+		if lowered == "" {
+			continue
+		}
 		if !validTypes[lowered] {
 			return errors.Errorf("Invalid scan-type: %s. Valid types are: sast,sca,iac-security,api-security,aisc", scanType)
 		}
