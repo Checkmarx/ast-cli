@@ -13,6 +13,7 @@ import (
 
 	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/guardrails/kics"
 	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/guardrails/secrets"
+	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/scannerconfig"
 	"github.com/checkmarx/ast-cli/internal/services/realtimeengine"
 	"github.com/checkmarx/ast-cli/internal/services/realtimeengine/iacrealtime"
 	"github.com/checkmarx/ast-cli/internal/services/realtimeengine/secretsrealtime"
@@ -109,9 +110,10 @@ func TestCxBeforeFileEdit_SeverityThreshold(t *testing.T) {
 		severity  string
 		wantBlock bool
 	}{
-		{"no config blocks low", "", "LOW", true},
-		{"blank threshold blocks low", "cx_severity_threshold=\n", "LOW", true},
-		{"invalid threshold blocks low", "cx_severity_threshold=hihg\n", "LOW", true},
+		{"no config defaults to high, lets low through", "", "LOW", false},
+		{"blank threshold defaults to high, lets low through", "cx_severity_threshold=\n", "LOW", false},
+		{"invalid threshold defaults to high, lets low through", "cx_severity_threshold=hihg\n", "LOW", false},
+		{"explicit low threshold blocks low", "cx_severity_threshold=low\n", "LOW", true},
 		{"high threshold lets low through", "cx_severity_threshold=high\n", "LOW", false},
 		{"high threshold lets medium through", "cx_severity_threshold=high\n", "MEDIUM", false},
 		{"high threshold blocks high", "cx_severity_threshold=high\n", "HIGH", true},
@@ -138,7 +140,7 @@ func TestCxBeforeFileEdit_SeverityThreshold_Secrets(t *testing.T) {
 		severity  string
 		wantBlock bool
 	}{
-		{"no config blocks low", "", "Low", true},
+		{"no config defaults to high, lets low through", "", "Low", false},
 		{"high threshold lets medium through", "cx_severity_threshold=high\n", "Medium", false},
 		{"high threshold blocks high", "cx_severity_threshold=high\n", "High", true},
 		{"critical threshold lets low through", "cx_severity_threshold=critical\n", "Low", false},
@@ -238,6 +240,22 @@ func TestSecretsApply_ExcludesThreeAgents(t *testing.T) {
 	} {
 		if got := secretsApply(agent); got != want {
 			t.Errorf("%s: got %v, want %v", agentToString(agent), got, want)
+		}
+	}
+}
+
+// Every agent switchesApply covers defaults cx_severity_threshold to high when unset; the three
+// excluded agents (Cursor, Gemini, Codex) never relax, so their default rank is immaterial but still low.
+func TestDefaultThresholdRank_IsHighForSwitchesApplyAgents(t *testing.T) {
+	for agent, want := range map[agenthooks.AgentID]int{
+		agenthooks.AgentClaude: scannerconfig.RankHigh, agenthooks.AgentCopilot: scannerconfig.RankHigh,
+		agenthooks.AgentCopilotCLI: scannerconfig.RankHigh, agenthooks.AgentDroid: scannerconfig.RankHigh,
+		agenthooks.AgentWindsurf: scannerconfig.RankHigh,
+		agenthooks.AgentCursor:   scannerconfig.RankLow, agenthooks.AgentGemini: scannerconfig.RankLow,
+		agenthooks.AgentCodex:    scannerconfig.RankLow,
+	} {
+		if got := defaultThresholdRank(agent); got != want {
+			t.Errorf("%s: got %d, want %d", agentToString(agent), got, want)
 		}
 	}
 }

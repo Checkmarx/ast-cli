@@ -355,16 +355,28 @@ func selfHealingOff(agent agenthooks.AgentID, hook string) bool {
 	return true
 }
 
+// defaultThresholdRank is the severity rank cx_severity_threshold falls back to when it is blank,
+// missing or invalid. Every agent switchesApply covers (Claude, Copilot, Droid, Windsurf) defaults to
+// high, so only high/critical findings still block until the developer configures a lower threshold.
+func defaultThresholdRank(agent agenthooks.AgentID) int {
+	if !switchesApply(agent) {
+		return scannerconfig.RankLow
+	}
+	return scannerconfig.RankHigh
+}
+
 // belowThreshold is scannerconfig.BelowThreshold, limited to the agents the switches apply to. GitHub
-// Copilot inside VS Code has no threshold setting, so it uses the IDE file's threshold, low when unset.
+// Copilot inside VS Code has no threshold setting, so it uses the IDE file's threshold, defaulting per
+// defaultThresholdRank when unset.
 func belowThreshold(agent agenthooks.AgentID, severity string) bool {
 	if !switchesApply(agent) {
 		return false
 	}
+	defaultRank := defaultThresholdRank(agent)
 	if agent == agenthooks.AgentCopilotCLI && hostenv.InVSCode() {
-		return scannerconfig.IDEBelowThreshold(severity)
+		return scannerconfig.IDEBelowThreshold(severity, defaultRank)
 	}
-	return scannerconfig.BelowThreshold(severity)
+	return scannerconfig.BelowThreshold(severity, defaultRank)
 }
 
 // agentToString converts agenthooks.AgentID enum to string representation for telemetry.
