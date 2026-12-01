@@ -16,6 +16,7 @@ type JWTMockWrapper struct {
 	DastEnabled               bool
 	CustomGetAllowedEngines   func(wrappers.FeatureFlagsWrapper) (map[string]bool, error)
 	CustomIsAllowedEngine     func(engine string) (bool, error)
+	CustomCheckPermission     func(resourceID, action, resourceType string) (bool, error)
 }
 
 const AIProtectionDisabled = 1
@@ -80,7 +81,14 @@ func (j *JWTMockWrapper) IsAllowedEngine(engine string) (bool, error) {
 	return true, nil
 }
 
-func (j *JWTMockWrapper) CheckPermissionByAccessToken(requiredPermission string) (permission bool, err error) {
+func (*JWTMockWrapper) ExtractTenantIDFromToken() (tenantID string, err error) {
+	return "test-tenant-id", nil
+}
+
+func (j *JWTMockWrapper) CheckPermissionByAccessToken(resourceID, action, resourceType string) (permission bool, err error) {
+	if j.CustomCheckPermission != nil {
+		return j.CustomCheckPermission(resourceID, action, resourceType)
+	}
 	return true, nil
 }
 

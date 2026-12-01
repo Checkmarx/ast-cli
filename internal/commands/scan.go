@@ -186,6 +186,14 @@ var (
 	MaxDefaultFilterFileSizeBytes int64 = maxDefaultFilterFileSizeMB * mbBytes
 )
 
+func hasOverridePolicyManagementPermission(jwtWrapper wrappers.JWTWrapper) (bool, error) {
+	tenantID, err := jwtWrapper.ExtractTenantIDFromToken()
+	if err != nil {
+		return false, err
+	}
+	return jwtWrapper.CheckPermissionByAccessToken(tenantID, OverridePolicyManagement, wrappers.PermissionResourceTypeTenant)
+}
+
 func NewScanCommand(
 	applicationsWrapper wrappers.ApplicationsWrapper,
 	scansWrapper wrappers.ScansWrapper,
@@ -2948,7 +2956,7 @@ func runCreateScanCommand(
 		// Check if the user has permission to override policy management if --ignore-policy is set
 		ignorePolicyFlagOmit := false
 		if ignorePolicy {
-			overridePolicyManagementPer, err := jwtWrapper.CheckPermissionByAccessToken(OverridePolicyManagement)
+			overridePolicyManagementPer, err := hasOverridePolicyManagementPermission(jwtWrapper)
 			if err != nil {
 				return err
 			}

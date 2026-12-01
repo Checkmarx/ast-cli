@@ -1,6 +1,10 @@
 package wrappers
 
 import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
 	"os/user"
 	"strconv"
 	"strings"
@@ -33,8 +37,24 @@ type JWTWrapper interface {
 	GetLicenseDetails() (licenseDetails map[string]string, err error)
 	IsAllowedEngine(engine string) (bool, error)
 	ExtractTenantFromToken() (tenant string, err error)
-	CheckPermissionByAccessToken(requiredPermission string) (permission bool, err error)
+	ExtractTenantIDFromToken() (tenantID string, err error)
+	CheckPermissionByAccessToken(resourceID, action, resourceType string) (permission bool, err error)
 }
+
+const (
+	PermissionResourceTypeTenant      = "global"
+	PermissionResourceTypeGlobal      = "global"
+	PermissionResourceTypeProject     = "project"
+	PermissionResourceTypeApplication = "application"
+
+	tenantIDSeparator         = "::"
+	hasAccessPath             = "has-access"
+	hasAccessActionParam      = "action"
+	hasAccessResourceIDParam  = "resource-id"
+	hasAccessResourceTypeParm = "resource-type"
+)
+
+var sendPermissionRequest = SendHTTPRequest
 
 func NewJwtWrapper() JWTWrapper {
 	return &JWTStruct{}
@@ -185,19 +205,54 @@ func (*JWTStruct) ExtractTenantFromToken() (tenant string, err error) {
 	}
 	return jwtStruct.Tenant, nil
 }
-func (*JWTStruct) CheckPermissionByAccessToken(requiredPermission string) (hasPermission bool, err error) {
-	jwtStruct, err := getJwtStruct()
+func (*JWTStruct) ExtractTenantIDFromToken() (tenantID string, err error) {
+	accessToken, err := GetAccessToken()
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	permission := false
-	for _, role := range jwtStruct.ASTRoles {
-		if role == requiredPermission {
-			permission = true
-			break
-		}
+	tenantID, err = ExtractFromTokenClaims(accessToken, tenantIDClaimKey)
+	if err != nil {
+		return "", err
 	}
-	return permission, nil
+	return normalizeTenantID(tenantID), nil
+}
+
+func normalizeTenantID(tenantID string) string {
+	if idx := strings.LastIndex(tenantID, tenantIDSeparator); idx >= 0 {
+		return tenantID[idx+len(tenantIDSeparator):]
+	}
+	return tenantID
+}
+
+func (*JWTStruct) CheckPermissionByAccessToken(resourceID, action, resourceType string) (hasPermission bool, err error) {
+	resourceID = strings.TrimSpace(resourceID)
+	action = strings.TrimSpace(action)
+	resourceType = strings.TrimSpace(resourceType)
+	if resourceID == "" || action == "" || resourceType == "" {
+		return false, errors.Errorf("resource id, action and resource type are required to check permission")
+	}
+
+	query := url.Values{}
+	query.Set(hasAccessActionParam, action)
+	query.Set(hasAccessResourceIDParam, resourceID)
+	query.Set(hasAccessResourceTypeParm, resourceType)
+	path := fmt.Sprintf("%s/%s?%s", viper.GetString(commonParams.AccessManagementPathKey), hasAccessPath, query.Encode())
+
+	resp, err := sendPermissionRequest(http.MethodGet, path, nil, true, viper.GetUint(commonParams.ClientTimeoutKey))
+	if err != nil {
+		return false, errors.Wrapf(err, "failed to check permission '%s'", action)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return false, errors.Errorf("failed to check permission '%s', status code: %d", action, resp.StatusCode)
+	}
+
+	var response HasAccessResponse
+	if err = json.NewDecoder(resp.Body).Decode(&response); err != nil {
+		return false, errors.Wrapf(err, "failed to parse permission response")
+	}
+	return response.HasAccess, nil
 }
 
 func GetUniqueID() string {

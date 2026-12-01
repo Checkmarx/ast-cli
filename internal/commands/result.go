@@ -1121,7 +1121,7 @@ func runGetResultCommand(
 		// Check if the user has permission to override policy management if --ignore-policy is set
 		ignorePolicyFlagOmit := false
 		if ignorePolicy {
-			overridePolicyManagementPer, err := jwtWrapper.CheckPermissionByAccessToken(OverridePolicyManagement)
+			overridePolicyManagementPer, err := hasOverridePolicyManagementPermission(jwtWrapper)
 			if err != nil {
 				return err
 			}
