@@ -191,7 +191,7 @@ func hasOverridePolicyManagementPermission(jwtWrapper wrappers.JWTWrapper) (bool
 	if err != nil {
 		return false, err
 	}
-	return jwtWrapper.CheckPermissionByAccessToken(tenantID, OverridePolicyManagement, wrappers.PermissionResourceTypeTenant)
+	return jwtWrapper.CheckPermissionByAccessToken(tenantID, OverridePolicyManagement, wrappers.PermissionResourceTypeGlobal)
 }
 
 func NewScanCommand(

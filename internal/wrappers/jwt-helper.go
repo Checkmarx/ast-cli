@@ -41,8 +41,8 @@ type JWTWrapper interface {
 	CheckPermissionByAccessToken(resourceID, action, resourceType string) (permission bool, err error)
 }
 
+// Resource types accepted when checking a permission.
 const (
-	PermissionResourceTypeTenant      = "global"
 	PermissionResourceTypeGlobal      = "global"
 	PermissionResourceTypeProject     = "project"
 	PermissionResourceTypeApplication = "application"
@@ -205,6 +205,8 @@ func (*JWTStruct) ExtractTenantFromToken() (tenant string, err error) {
 	}
 	return jwtStruct.Tenant, nil
 }
+
+// ExtractTenantIDFromToken returns the tenant id claim of the access token
 func (*JWTStruct) ExtractTenantIDFromToken() (tenantID string, err error) {
 	accessToken, err := GetAccessToken()
 	if err != nil {
@@ -224,6 +226,7 @@ func normalizeTenantID(tenantID string) string {
 	return tenantID
 }
 
+// CheckPermissionByAccessToken checks if the action is granted on the given resource
 func (*JWTStruct) CheckPermissionByAccessToken(resourceID, action, resourceType string) (hasPermission bool, err error) {
 	resourceID = strings.TrimSpace(resourceID)
 	action = strings.TrimSpace(action)
@@ -242,7 +245,9 @@ func (*JWTStruct) CheckPermissionByAccessToken(resourceID, action, resourceType 
 	if err != nil {
 		return false, errors.Wrapf(err, "failed to check permission '%s'", action)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		_ = resp.Body.Close()
+	}()
 
 	if resp.StatusCode != http.StatusOK {
 		return false, errors.Errorf("failed to check permission '%s', status code: %d", action, resp.StatusCode)

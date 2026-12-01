@@ -35,7 +35,7 @@ func TestHasOverridePolicyManagementPermission_PassesExpectedParameters(t *testi
 	assert.Assert(t, granted)
 	assert.Equal(t, gotResourceID, "test-tenant-id")
 	assert.Equal(t, gotAction, OverridePolicyManagement)
-	assert.Equal(t, gotResourceType, wrappers.PermissionResourceTypeTenant)
+	assert.Equal(t, gotResourceType, wrappers.PermissionResourceTypeGlobal)
 }
 
 func TestHasOverridePolicyManagementPermission_Denied(t *testing.T) {

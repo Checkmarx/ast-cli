@@ -23,7 +23,7 @@ func TestCheckPermissionByAccessTokenForTenant(t *testing.T) {
 	tenantID, err := jwtWrapper.ExtractTenantIDFromToken()
 	assert.NilError(t, err)
 
-	_, err = jwtWrapper.CheckPermissionByAccessToken(tenantID, overridePolicyManagementAction, wrappers.PermissionResourceTypeTenant)
+	_, err = jwtWrapper.CheckPermissionByAccessToken(tenantID, overridePolicyManagementAction, wrappers.PermissionResourceTypeGlobal)
 
 	assert.NilError(t, err)
 }
@@ -33,7 +33,7 @@ func TestCheckPermissionByAccessTokenUnknownActionIsNotGranted(t *testing.T) {
 	tenantID, err := jwtWrapper.ExtractTenantIDFromToken()
 	assert.NilError(t, err)
 
-	granted, err := jwtWrapper.CheckPermissionByAccessToken(tenantID, "non-existing-action-role", wrappers.PermissionResourceTypeTenant)
+	granted, err := jwtWrapper.CheckPermissionByAccessToken(tenantID, "non-existing-action-role", wrappers.PermissionResourceTypeGlobal)
 
 	if err == nil {
 		assert.Assert(t, !granted)
@@ -55,8 +55,8 @@ func TestCheckPermissionByAccessTokenMissingParameters(t *testing.T) {
 	jwtWrapper := wrappers.NewJwtWrapper()
 
 	for _, args := range [][3]string{
-		{"", overridePolicyManagementAction, wrappers.PermissionResourceTypeTenant},
-		{"tenant", "", wrappers.PermissionResourceTypeTenant},
+		{"", overridePolicyManagementAction, wrappers.PermissionResourceTypeGlobal},
+		{"tenant", "", wrappers.PermissionResourceTypeGlobal},
 		{"tenant", overridePolicyManagementAction, ""},
 	} {
 		granted, err := jwtWrapper.CheckPermissionByAccessToken(args[0], args[1], args[2])

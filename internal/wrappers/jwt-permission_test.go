@@ -46,7 +46,7 @@ func stubPermissionRequest(t *testing.T, statusCode int, body string, sendErr er
 func TestCheckPermissionByAccessToken_AccessGranted(t *testing.T) {
 	captured := stubPermissionRequest(t, http.StatusOK, `{"accessGranted":true}`, nil)
 
-	granted, err := (&JWTStruct{}).CheckPermissionByAccessToken("tenant-id", "override-policy-management", PermissionResourceTypeTenant)
+	granted, err := (&JWTStruct{}).CheckPermissionByAccessToken("tenant-id", "override-policy-management", PermissionResourceTypeGlobal)
 
 	assert.NilError(t, err)
 	assert.Assert(t, granted)
@@ -57,7 +57,7 @@ func TestCheckPermissionByAccessToken_AccessGranted(t *testing.T) {
 func TestCheckPermissionByAccessToken_AccessDenied(t *testing.T) {
 	stubPermissionRequest(t, http.StatusOK, `{"accessGranted":false}`, nil)
 
-	granted, err := (&JWTStruct{}).CheckPermissionByAccessToken("tenant-id", "override-policy-management", PermissionResourceTypeTenant)
+	granted, err := (&JWTStruct{}).CheckPermissionByAccessToken("tenant-id", "override-policy-management", PermissionResourceTypeGlobal)
 
 	assert.NilError(t, err)
 	assert.Assert(t, !granted)
@@ -70,7 +70,7 @@ func TestCheckPermissionByAccessToken_BuildsQuery(t *testing.T) {
 		action       string
 		resourceType string
 	}{
-		{"tenant resource", "tenant-1", "override-policy-management", PermissionResourceTypeTenant},
+		{"tenant resource", "tenant-1", "override-policy-management", PermissionResourceTypeGlobal},
 		{"project resource", "project-1", "view-project", PermissionResourceTypeProject},
 		{"application resource", "app-1", "update-application", PermissionResourceTypeApplication},
 		{"values needing escaping", "id with space&x=y", "some action", PermissionResourceTypeProject},
@@ -136,7 +136,7 @@ func TestCheckPermissionByAccessToken_HTTPStatusErrors(t *testing.T) {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			stubPermissionRequest(t, status, `{"message":"failure","type":"ERROR","code":1}`, nil)
 
-			granted, err := (&JWTStruct{}).CheckPermissionByAccessToken("id", "action", PermissionResourceTypeTenant)
+			granted, err := (&JWTStruct{}).CheckPermissionByAccessToken("id", "action", PermissionResourceTypeGlobal)
 
 			assert.ErrorContains(t, err, "status code")
 			assert.Assert(t, !granted)
@@ -147,7 +147,7 @@ func TestCheckPermissionByAccessToken_HTTPStatusErrors(t *testing.T) {
 func TestCheckPermissionByAccessToken_TransportError(t *testing.T) {
 	stubPermissionRequest(t, 0, "", errors.New("connection refused"))
 
-	granted, err := (&JWTStruct{}).CheckPermissionByAccessToken("id", "action", PermissionResourceTypeTenant)
+	granted, err := (&JWTStruct{}).CheckPermissionByAccessToken("id", "action", PermissionResourceTypeGlobal)
 
 	assert.ErrorContains(t, err, "connection refused")
 	assert.Assert(t, !granted)
@@ -158,7 +158,7 @@ func TestCheckPermissionByAccessToken_InvalidResponseBody(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			stubPermissionRequest(t, http.StatusOK, body, nil)
 
-			granted, err := (&JWTStruct{}).CheckPermissionByAccessToken("id", "action", PermissionResourceTypeTenant)
+			granted, err := (&JWTStruct{}).CheckPermissionByAccessToken("id", "action", PermissionResourceTypeGlobal)
 
 			assert.ErrorContains(t, err, "parse")
 			assert.Assert(t, !granted)
@@ -169,7 +169,7 @@ func TestCheckPermissionByAccessToken_InvalidResponseBody(t *testing.T) {
 func TestCheckPermissionByAccessToken_MissingAccessGrantedFieldDeniesAccess(t *testing.T) {
 	stubPermissionRequest(t, http.StatusOK, `{}`, nil)
 
-	granted, err := (&JWTStruct{}).CheckPermissionByAccessToken("id", "action", PermissionResourceTypeTenant)
+	granted, err := (&JWTStruct{}).CheckPermissionByAccessToken("id", "action", PermissionResourceTypeGlobal)
 
 	assert.NilError(t, err)
 	assert.Assert(t, !granted)
