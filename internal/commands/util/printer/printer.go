@@ -78,6 +78,7 @@ func ValidateReportFormats(value string) error {
 	return nil
 }
 
+// UnsupportedReportFormatError returns the error for a --report-format value that cannot be generated.
 func UnsupportedReportFormatError(format string) error {
 	if format == "" {
 		return errors.Errorf("Invalid report format: value is empty. Supported formats are: %s", strings.Join(supportedReportFormats, ", "))
