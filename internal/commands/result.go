@@ -976,9 +976,9 @@ func printPoliciesSummary(summary *wrappers.ResultSummary, ignorePolicyFlagOmit 
 			printWarningIfIgnorePolicyOmiited()
 		}
 		if summary.Policies.BreakBuild {
-			fmt.Printf("            Policy Evaluation Outcome: Break the build. Below are the Policy  & Rule Details:                   \n")
+			fmt.Printf("            Policy Evaluation Outcome: Block the build.\n            Below are the Policy  & Rule Details:                   \n")
 		} else {
-			fmt.Printf("            Policy Evaluation Outcome: Build will continue. Below are the Policy  & Rule Details:                   \n")
+			fmt.Printf("            Policy Evaluation Outcome: Allow the build to pass.\n            Below are the Policy  & Rule Details:                   \n")
 		}
 		for _, police := range summary.Policies.Policies {
 			if len(police.RulesViolated) > 0 {
@@ -992,7 +992,7 @@ func printPoliciesSummary(summary *wrappers.ResultSummary, ignorePolicyFlagOmit 
 		fmt.Printf("\n")
 	} else if !summary.Policies.BreakBuild {
 		fmt.Printf(tableLine + "\n")
-		fmt.Printf("            Policy Evaluation Outcome: Build will continue.                     \n\n")
+		fmt.Printf("            Policy Evaluation Outcome: Allow the build to pass.                     \n\n")
 	}
 }
 

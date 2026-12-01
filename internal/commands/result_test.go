@@ -1420,9 +1420,9 @@ func TestPrintPoliciesSummary_PolicyEvaluationOutcome(t *testing.T) {
 		rulesViolated  []string
 		expectedOutput string
 	}{
-		{"violated and break build", true, []string{"rule1"}, "Policy Evaluation Outcome: Break the build. Below are the Policy  & Rule Details:"},
-		{"violated and build continues", false, []string{"rule1"}, "Policy Evaluation Outcome: Build will continue. Below are the Policy  & Rule Details:"},
-		{"no violations and build continues", false, []string{}, "Policy Evaluation Outcome: Build will continue."},
+		{"violated and break build", true, []string{"rule1"}, "Policy Evaluation Outcome: Block the build.\n            Below are the Policy  & Rule Details:"},
+		{"violated and build continues", false, []string{"rule1"}, "Policy Evaluation Outcome: Allow the build to pass.\n            Below are the Policy  & Rule Details:"},
+		{"no violations and build continues", false, []string{}, "Policy Evaluation Outcome: Allow the build to pass."},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
