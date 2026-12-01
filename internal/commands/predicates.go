@@ -79,10 +79,7 @@ func runTriageGetStates(customStatesWrapper wrappers.CustomStatesWrapper, featur
 				return printer.Print(cmd.OutOrStdout(), systemStates, printer.FormatJSON)
 			}
 		case params.ScaType:
-			scaCustomStates, _ := wrappers.GetSpecificFeatureFlag(featureFlagsWrapper, "SCA_CUSTOM_STATES")
-			if !scaCustomStates.Status {
-				return printer.Print(cmd.OutOrStdout(), systemStates, printer.FormatJSON)
-			}
+			// SCA has no scan-type specific flag; keep it out of the SAST default below
 		default:
 			sastCustomStates, _ := wrappers.GetSpecificFeatureFlag(featureFlagsWrapper, "SAST_CUSTOM_STATES_ENABLED")
 			if !sastCustomStates.Status {
