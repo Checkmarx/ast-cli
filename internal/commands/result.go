@@ -1176,6 +1176,10 @@ func runGetResultCommand(
 			return errors.Errorf("%s: Please provide a scan ID", failedListingResults)
 		}
 
+		if err := printer.ValidateReportFormats(format); err != nil {
+			return err
+		}
+
 		resultsParams, err := getFilters(cmd)
 		if err != nil {
 			return errors.Wrapf(err, "%s", failedListingResults)
@@ -1624,7 +1628,7 @@ func createReport(format,
 
 		return services.ExportSbomResults(exportWrapper, summaryRpt, summary, formatSbomOptions)
 	}
-	return fmt.Errorf("bad report format %s", format)
+	return printer.UnsupportedReportFormatError(format)
 }
 
 func createTargetName(targetFile, targetPath, targetType string) string {
