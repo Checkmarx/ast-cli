@@ -181,12 +181,15 @@ func sendLoginTelemetry(cmd *cobra.Command, telemetryWrapper wrappers.TelemetryW
 	}
 }
 
-// sendLoginFailureTelemetry reports a sign-in that never produced a token. It is best effort: the hook
-// telemetry transport only has a token cached from an earlier login, and without one the send fails
-// without a network call.
+// sendLoginFailureTelemetry reports a sign-in that never produced a token. It is best effort: auth login
+// runs in a fresh process, while hook telemetry posts through a short-lived in-memory token cache.
+// Seed that cache from any stored credential so a failed re-login can still report the failure.
 func sendLoginFailureTelemetry(cmd *cobra.Command, telemetryWrapper wrappers.TelemetryWrapper, agent, authMethod, reason string, loginErr error) {
 	if telemetryWrapper == nil {
 		return
+	}
+	if token, err := wrappers.GetAccessToken(); err == nil && strings.TrimSpace(token) != "" {
+		wrappers.CacheAuthenticatedAccessToken(token)
 	}
 	data, attrs := loginTelemetryData(cmd, agent, authMethod)
 	data.Status = hooktelemetry.StatusFailure
