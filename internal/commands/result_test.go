@@ -1414,15 +1414,42 @@ func TestPrintPoliciesSummary_WhenNoRolViolated_ShouldNotContainPolicyViolation(
 }
 
 func TestPrintPoliciesSummary_PolicyEvaluationOutcome(t *testing.T) {
+	// Expected phrases are matched on trimmed lines, in order, so whitespace padding in the
+	// printed output can change without breaking the test.
 	tests := []struct {
-		name           string
-		breakBuild     bool
-		rulesViolated  []string
-		expectedOutput string
+		name          string
+		breakBuild    bool
+		rulesViolated []string
+		wantInOrder   []string
+		wantAbsent    []string
 	}{
-		{"violated and break build", true, []string{"rule1"}, "Policy Evaluation Outcome: Block the build. Below are the Policy & Rule Details:                   \n            Policy Management Violation - Break Build Enabled:"},
-		{"violated and build continues", false, []string{"rule1"}, "Policy Evaluation Outcome: Allow the build to pass. Below are the Policy & Rule Details:                   \n            Policy Management Violation:"},
-		{"no violations and build continues", false, []string{}, "Policy Evaluation Outcome: Allow the build to pass."},
+		{
+			name: "violated and break build", breakBuild: true, rulesViolated: []string{"rule1"},
+			wantInOrder: []string{
+				"Policy Evaluation Outcome: Block the build. Below are the Policy & Rule Details:",
+				"Policy Management Violation - Break Build Enabled:",
+			},
+			wantAbsent: []string{"Allow the build to pass"},
+		},
+		{
+			name: "violated and build continues", breakBuild: false, rulesViolated: []string{"rule1"},
+			wantInOrder: []string{
+				"Policy Evaluation Outcome: Allow the build to pass. Below are the Policy & Rule Details:",
+				"Policy Management Violation:",
+			},
+			wantAbsent: []string{"Block the build", "Break Build Enabled"},
+		},
+		{
+			name: "no violations and build continues", breakBuild: false, rulesViolated: []string{},
+			wantInOrder: []string{"Policy Evaluation Outcome: Allow the build to pass."},
+			wantAbsent:  []string{"Block the build"},
+		},
+		{
+			// Break build is enabled on the platform but no rule is violated: the summary must
+			// never claim that the build will pass.
+			name: "no violations and break build enabled", breakBuild: true, rulesViolated: []string{},
+			wantAbsent: []string{"Allow the build to pass"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1432,22 +1459,47 @@ func TestPrintPoliciesSummary_PolicyEvaluationOutcome(t *testing.T) {
 					BreakBuild: tt.breakBuild,
 				},
 			}
-			r, w, _ := os.Pipe()
-			old := os.Stdout
-			os.Stdout = w
+			output := captureStdout(t, func() { printPoliciesSummary(summary, false) })
 
-			printPoliciesSummary(summary, false)
-
-			w.Close()
-			os.Stdout = old
-
-			var buf bytes.Buffer
-			if _, err := io.Copy(&buf, r); err != nil {
-				t.Fatalf("failed to copy output: %v", err)
+			lines := strings.Split(output, "\n")
+			for i := range lines {
+				lines[i] = strings.TrimSpace(lines[i])
 			}
-			assert.Assert(t, strings.Contains(buf.String(), tt.expectedOutput), buf.String())
+			normalized := strings.Join(lines, "\n")
+
+			last := -1
+			for _, want := range tt.wantInOrder {
+				idx := strings.Index(normalized, want)
+				assert.Assert(t, idx >= 0, "missing %q in output:\n%s", want, output)
+				assert.Assert(t, idx > last, "%q is out of order in output:\n%s", want, output)
+				last = idx
+			}
+			for _, absent := range tt.wantAbsent {
+				assert.Assert(t, !strings.Contains(normalized, absent), "unexpected %q in output:\n%s", absent, output)
+			}
 		})
 	}
+}
+
+// captureStdout runs fn and returns what it printed. Stdout is always restored, even if fn panics.
+func captureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("failed to create pipe: %v", err)
+	}
+	old := os.Stdout
+	os.Stdout = w
+	defer func() { os.Stdout = old }()
+
+	fn()
+
+	w.Close()
+	var buf bytes.Buffer
+	if _, err := io.Copy(&buf, r); err != nil {
+		t.Fatalf("failed to read captured output: %v", err)
+	}
+	return buf.String()
 }
 
 func TestRunGetResultsByScanIdJSONFormat_SCSFlagEnabled_SCSPresentInReport(t *testing.T) {
