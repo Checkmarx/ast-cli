@@ -4130,6 +4130,11 @@ func deprecatedFlagValue(cmd *cobra.Command, deprecatedFlagKey, inUseFlagKey str
 }
 
 func validateCreateScanFlags(cmd *cobra.Command) error {
+	reportFormats, _ := cmd.Flags().GetString(commonParams.TargetFormatFlag)
+	if err := printer.ValidateReportFormats(reportFormats); err != nil {
+		return err
+	}
+
 	isSbomScan, _ := cmd.PersistentFlags().GetBool(commonParams.SbomFlag)
 	branch := strings.TrimSpace(viper.GetString(commonParams.BranchKey))
 	if branch == "" && !isSbomScan {
