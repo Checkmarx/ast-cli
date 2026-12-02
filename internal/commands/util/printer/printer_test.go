@@ -174,6 +174,39 @@ func TestParseTime(t *testing.T) {
 	}
 }
 
+func TestValidateReportFormats_Table(t *testing.T) {
+	tests := []struct {
+		name        string
+		value       string
+		wantErr     bool
+		errContains string
+	}{
+		{name: "single valid format", value: "json", wantErr: false},
+		{name: "every documented format", value: "summaryHTML,summaryJSON,summaryConsole,sarif,gl-sast,gl-sca,json,json-v2,sonar,markdown,pdf,sbom", wantErr: false},
+		{name: "indented-json kept for callers", value: "indented-json", wantErr: false},
+		{name: "upper case accepted", value: "PDF", wantErr: false},
+		{name: "mixed case accepted", value: "Json", wantErr: false},
+		{name: "comma separated list", value: "json,sarif", wantErr: false},
+		{name: "comma separated mixed case", value: "summaryConsole,PDF,gl-sast", wantErr: false},
+		{name: "empty value", value: "", wantErr: true, errContains: "value is empty"},
+		{name: "blank item in list", value: "json,", wantErr: true, errContains: "value is empty"},
+		{name: "unknown format", value: "abc", wantErr: true, errContains: "Invalid report format abc"},
+		{name: "md is not a format name", value: "md", wantErr: true, errContains: "Invalid report format md"},
+		{name: "space before item is rejected like CreateScanReport", value: "json, sarif", wantErr: true, errContains: "Invalid report format  sarif"},
+		{name: "one bad item fails the list", value: "json,abc", wantErr: true, errContains: "Invalid report format abc"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateReportFormats(tc.value)
+			if !tc.wantErr {
+				assert.NilError(t, err)
+				return
+			}
+			assert.ErrorContains(t, err, tc.errContains)
+		})
+	}
+}
+
 func TestParseMaxlen(t *testing.T) {
 	testCases := []struct {
 		name           string
