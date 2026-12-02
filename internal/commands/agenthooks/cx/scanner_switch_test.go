@@ -252,7 +252,7 @@ func TestDefaultThresholdRank_IsHighForSwitchesApplyAgents(t *testing.T) {
 		agenthooks.AgentCopilotCLI: scannerconfig.RankHigh, agenthooks.AgentDroid: scannerconfig.RankHigh,
 		agenthooks.AgentWindsurf: scannerconfig.RankHigh,
 		agenthooks.AgentCursor:   scannerconfig.RankLow, agenthooks.AgentGemini: scannerconfig.RankLow,
-		agenthooks.AgentCodex:    scannerconfig.RankLow,
+		agenthooks.AgentCodex: scannerconfig.RankLow,
 	} {
 		if got := defaultThresholdRank(agent); got != want {
 			t.Errorf("%s: got %d, want %d", agentToString(agent), got, want)
