@@ -11,6 +11,7 @@ import (
 	"github.com/checkmarx/ast-cli/internal/wrappers/mock"
 )
 
+//nolint:goconst // test fixtures repeat values on purpose
 func TestDenyFrom_RecordsRemediationFindings(t *testing.T) {
 	old := BelowThreshold
 	t.Cleanup(func() { BelowThreshold = old })
@@ -38,6 +39,7 @@ func TestDenyFrom_RecordsRemediationFindings(t *testing.T) {
 	}
 }
 
+//nolint:goconst // test fixtures repeat values on purpose
 func TestLogScan_SendsDetectedCounts(t *testing.T) {
 	var sent []*wrappers.DataForAITelemetry
 	s := &Scanner{Telemetry: mock.TelemetryMockWrapper{CustomSendAIDataToLog: func(d *wrappers.DataForAITelemetry) error {

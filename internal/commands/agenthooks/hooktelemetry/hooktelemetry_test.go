@@ -30,6 +30,7 @@ func testRemotePassword() string {
 	return "unused"
 }
 
+//nolint:goconst // test fixtures repeat values on purpose
 func TestSanitizeRepoURL(t *testing.T) {
 	credentialedURL := "https://user:" + testRemotePassword() + "@github.com/acme/repo"
 	tests := []struct{ in, want string }{
@@ -55,6 +56,7 @@ func TestSanitizeRepoURL(t *testing.T) {
 	}
 }
 
+//nolint:goconst // test fixtures repeat values on purpose
 func TestScanSeveritySummary(t *testing.T) {
 	highest, counts := ScanSeveritySummary([]string{"High", "critical", "High", "Low", "unknown"})
 	assert.Equal(t, highest, "Critical")
@@ -72,7 +74,7 @@ func TestFailureResult(t *testing.T) {
 func TestErrorCode(t *testing.T) {
 	assert.Equal(t, ErrorCode(nil), ErrorCodeNone)
 	assert.Equal(t, ErrorCode(context.DeadlineExceeded), "DeadlineExceeded")
-	assert.Equal(t, ErrorCode(errors.New("boom")), "Unknown")
+	assert.Equal(t, ErrorCode(errors.New("boom")), errorCodeUnknown)
 }
 
 func TestLogScan(t *testing.T) {
@@ -140,6 +142,7 @@ func TestPluginContext(t *testing.T) {
 	assert.Equal(t, len(PluginContext("Cursor-CLI")), 0, "values outside the allowed character set are dropped")
 }
 
+//nolint:goconst // test fixtures repeat values on purpose
 func TestQueueFailedLogin(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -157,7 +160,7 @@ func TestQueueFailedLogin(t *testing.T) {
 	assert.Assert(t, os.IsNotExist(err), "nothing is kept for an unknown agent")
 
 	for at := 1; at <= 4; at++ {
-		failure := FailedLogin{Method: "APIKey", Reason: "api_key_authentication_failed", ErrorCode: "Unknown", At: float64(at)}
+		failure := FailedLogin{Method: "APIKey", Reason: "api_key_authentication_failed", ErrorCode: errorCodeUnknown, At: float64(at)}
 		assert.NilError(t, QueueFailedLogin("Claude-CLI", failure))
 	}
 	raw, err := os.ReadFile(path)
@@ -169,7 +172,7 @@ func TestQueueFailedLogin(t *testing.T) {
 		"only the most recent failures are kept")
 
 	assert.NilError(t, os.WriteFile(path, []byte("not json"), 0o600))
-	assert.NilError(t, QueueFailedLogin("Claude-CLI", FailedLogin{Method: "OAuth", Reason: "browser_authentication_failed", ErrorCode: "Unknown", At: 5}))
+	assert.NilError(t, QueueFailedLogin("Claude-CLI", FailedLogin{Method: "OAuth", Reason: "browser_authentication_failed", ErrorCode: errorCodeUnknown, At: 5}))
 	raw, err = os.ReadFile(path)
 	assert.NilError(t, err)
 	assert.Equal(t, string(raw), `[{"method":"OAuth","reason":"browser_authentication_failed","errorCode":"Unknown","at":5}]`,
@@ -201,6 +204,7 @@ func TestEnrich(t *testing.T) {
 	assert.Equal(t, data.Status, StatusSuccess)
 }
 
+//nolint:goconst // test fixtures repeat values on purpose
 func TestRemediationFindings(t *testing.T) {
 	SetRemediationFindings([]string{"CVE-1", " ", "CVE-2", "CVE-1"}, 4)
 	ids, count := TakeRemediationFindings()

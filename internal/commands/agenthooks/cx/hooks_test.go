@@ -195,6 +195,7 @@ func TestCxBeforeToolCall_ToolRule_AsksUser(t *testing.T) {
 	}
 }
 
+//nolint:goconst // test fixtures repeat values on purpose
 func TestCxBeforeToolCall_SCAFinding_DeniesWithContext(t *testing.T) {
 	resetHookGlobals(t)
 	tel := &recordingTelemetry{}
@@ -624,6 +625,7 @@ func TestRegisterGuardrails_AndPassThrough(t *testing.T) {
 	}
 }
 
+//nolint:goconst // test fixtures repeat values on purpose
 func TestLogRemediationTelemetry(t *testing.T) {
 	resetHookGlobals(t)
 

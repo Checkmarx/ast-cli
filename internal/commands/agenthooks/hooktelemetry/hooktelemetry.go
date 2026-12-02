@@ -121,9 +121,9 @@ func IgnoreFlags(agent, sessionID string) string {
 	pairs := []string{"aiProvider=" + agent, "agent=" + hostenv.TelemetryAgent(agent)}
 	for _, field := range []struct{ key, value string }{
 		{"aiAgentSessionId", sessionID},
-		{"agentVersion", os.Getenv(params.AgentVersionEnv)},
-		{"cxPluginVersion", os.Getenv(params.CxPluginVersionEnv)},
-		{"pluginType", os.Getenv(params.PluginTypeEnv)},
+		{contextKeyAgentVersion, os.Getenv(params.AgentVersionEnv)},
+		{contextKeyCxPluginVersion, os.Getenv(params.CxPluginVersionEnv)},
+		{contextKeyPluginType, os.Getenv(params.PluginTypeEnv)},
 	} {
 		value := strings.TrimSpace(field.value)
 		if ignoreFlagValue.MatchString(value) {
@@ -272,17 +272,27 @@ func ScanSeveritySummary(severities []string) (highest, statusResult string) {
 // ~/.checkmarx/agent-logs, where the plugin keeps its cx_telemetry_context file.
 var pluginStateDirs = map[string]string{
 	"claude-cli":     "claude",
-	"copilot-cli":    "copilot-cli",
-	"copilot-vscode": "copilot-cli",
+	copilotCLIAgent:  copilotCLIAgent,
+	"copilot-vscode": copilotCLIAgent,
 	"cursor-cli":     "cursor",
 	"codex-cli":      "codex",
-	"gemini-cli":     "gemini-cli",
+	geminiCLIAgent:   geminiCLIAgent,
 }
 
+// The keys PluginContext returns and IgnoreFlags passes on to the ignore command.
+const (
+	contextKeyAgentVersion    = "agentVersion"
+	contextKeyCxPluginVersion = "cxPluginVersion"
+	contextKeyPluginType      = "pluginType"
+
+	copilotCLIAgent = "copilot-cli"
+	geminiCLIAgent  = "gemini-cli"
+)
+
 var pluginContextKeys = map[string]string{
-	"CX_AGENT_VERSION":  "agentVersion",
-	"CX_PLUGIN_VERSION": "cxPluginVersion",
-	"CX_PLUGIN_TYPE":    "pluginType",
+	"CX_AGENT_VERSION":  contextKeyAgentVersion,
+	"CX_PLUGIN_VERSION": contextKeyCxPluginVersion,
+	"CX_PLUGIN_TYPE":    contextKeyPluginType,
 }
 
 // PluginContext reads the agent version, plugin version and plugin type that the Dev Assist plugin
@@ -303,7 +313,7 @@ func PluginContext(agent string) map[string]string {
 	if err != nil {
 		return values
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(f, pluginContextMaxBytes+1))
 	if err != nil || len(raw) > pluginContextMaxBytes {
 		return values

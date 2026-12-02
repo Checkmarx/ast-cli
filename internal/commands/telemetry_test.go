@@ -13,6 +13,7 @@ import (
 	"gotest.tools/assert"
 )
 
+//nolint:goconst // test fixtures repeat values on purpose
 func TestParseEventAttributes(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -47,6 +48,7 @@ func TestParseEventAttributes(t *testing.T) {
 	}
 }
 
+//nolint:goconst // test fixtures repeat values on purpose
 func TestRunTelemetryAI_PassesEventAttributesAndSessionID(t *testing.T) {
 	originalSessionID := viper.GetString(params.SessionIDConfigKey)
 	defer viper.Set(params.SessionIDConfigKey, originalSessionID)
@@ -79,6 +81,7 @@ func TestRunTelemetryAI_PassesEventAttributesAndSessionID(t *testing.T) {
 	})
 }
 
+//nolint:goconst // test fixtures repeat values on purpose
 func TestRunTelemetryAI_AuthenticationWithoutAgentSkipsSend(t *testing.T) {
 	originalSessionID := viper.GetString(params.SessionIDConfigKey)
 	t.Cleanup(func() { viper.Set(params.SessionIDConfigKey, originalSessionID) })

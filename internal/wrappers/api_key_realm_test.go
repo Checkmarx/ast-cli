@@ -31,7 +31,7 @@ func TestIsSecureRealmScheme(t *testing.T) {
 }
 
 func TestExchangeLoginAPIKey_RejectsPlainHTTPRealm(t *testing.T) {
-	apiKey := unsignedJWT(map[string]interface{}{"aud": "http://iam.example.com/auth/realms/organization"})
+	apiKey := unsignedJWT(map[string]interface{}{audienceClaimKey: "http://iam.example.com/auth/realms/organization"})
 	token, err := ExchangeLoginAPIKey(apiKey)
 	if err == nil || token != "" {
 		t.Fatal("a non-loopback http realm must be rejected before any request is made")

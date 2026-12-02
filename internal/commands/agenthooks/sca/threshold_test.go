@@ -30,6 +30,7 @@ func TestAboveThreshold_DropsLowCVEsAndEmptyPackages(t *testing.T) {
 	}
 }
 
+//nolint:goconst // test fixtures repeat values on purpose
 func TestHighestVulnSeverityUsesScanSeverityRules(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
