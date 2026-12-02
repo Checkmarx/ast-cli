@@ -72,7 +72,7 @@ func newAuthLoginCommand(telemetryWrapper wrappers.TelemetryWrapper) *cobra.Comm
 }
 
 func runAuthLogin(cmd *cobra.Command, telemetryWrapper wrappers.TelemetryWrapper) (resultErr error) {
-	method, failureReason := "OAuth", "browser_authentication_failed"
+	method, failureReason := authMethodOAuth, "browser_authentication_failed"
 	defer func() {
 		if resultErr == nil {
 			return
@@ -88,7 +88,7 @@ func runAuthLogin(cmd *cobra.Command, telemetryWrapper wrappers.TelemetryWrapper
 		}
 	}()
 	if cmd.Flags().Changed(params.AstAPIKeyFlag) {
-		method, failureReason = "APIKey", "api_key_authentication_failed"
+		method, failureReason = authMethodAPIKey, "api_key_authentication_failed"
 		apiKey, err := cmd.Flags().GetString(params.AstAPIKeyFlag)
 		if err != nil || strings.TrimSpace(apiKey) == "" {
 			return errors.New("--apikey requires a nonempty API key")
@@ -141,19 +141,31 @@ func loginTelemetryAgent(cmd *cobra.Command) string {
 	agent, _ := cmd.Flags().GetString(params.AgentFlag)
 	switch strings.ToLower(strings.TrimSpace(agent)) {
 	case "copilot-cli":
-		return "Copilot-CLI"
+		return agentCopilotCLI
 	case "claude-cli":
-		return "Claude-CLI"
+		return agentClaudeCLI
 	case "cursor-cli":
-		return "Cursor-CLI"
+		return agentCursorCLI
 	case "gemini-cli":
-		return "Gemini-CLI"
+		return agentGeminiCLI
 	case "codex-cli":
-		return "Codex-CLI"
+		return agentCodexCLI
 	default:
 		return ""
 	}
 }
+
+// The authMethod values and the telemetry agent labels a CLI login reports.
+const (
+	authMethodOAuth  = "OAuth"
+	authMethodAPIKey = "APIKey"
+
+	agentCopilotCLI = "Copilot-CLI"
+	agentClaudeCLI  = "Claude-CLI"
+	agentCursorCLI  = "Cursor-CLI"
+	agentGeminiCLI  = "Gemini-CLI"
+	agentCodexCLI   = "Codex-CLI"
+)
 
 const loginCredentialSaveFailed = "credential_save_failed"
 

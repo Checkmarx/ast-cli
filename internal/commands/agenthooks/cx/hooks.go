@@ -33,6 +33,9 @@ const (
 	engineSecrets = "Secrets"
 )
 
+// remediationInstructionsMissing is the reason a remediation event reports when the hook had no guidance to give.
+const remediationInstructionsMissing = "remediation_instructions_missing"
+
 // scaScanner is the package-level SCA scanner used by the guardrail handlers.
 // It is set by RegisterGuardrails so the handlers (free functions registered
 // with the agenthooks library) can reach it without an injection mechanism.
@@ -347,9 +350,9 @@ func logRemediationTelemetry(agent, engine, severity, sessionID, workDir, guidan
 	}
 	if strings.TrimSpace(guidance) == "" {
 		telemetryData.Status = hooktelemetry.StatusFailure
-		telemetryData.StatusResult = hooktelemetry.FailureResult("Remediation", "remediation_instructions_missing", hooktelemetry.ErrorCodeNone)
+		telemetryData.StatusResult = hooktelemetry.FailureResult("Remediation", remediationInstructionsMissing, hooktelemetry.ErrorCodeNone)
 		telemetryData.TotalCount = 0
-		attrs["reasonCode"] = "remediation_instructions_missing"
+		attrs["reasonCode"] = remediationInstructionsMissing
 	}
 	hooktelemetry.Enrich(telemetryData, workDir)
 

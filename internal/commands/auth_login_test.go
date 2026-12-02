@@ -333,6 +333,7 @@ func assertAuthenticationSuccessEvent(t *testing.T, data *wrappers.DataForAITele
 	}
 }
 
+//nolint:goconst // test fixtures repeat values on purpose
 func assertLoginMetadata(t *testing.T, data *wrappers.DataForAITelemetry) {
 	t.Helper()
 	if data.AgentVersion != "1.2.3" || data.CxPluginVersion != "4.5.6" ||
