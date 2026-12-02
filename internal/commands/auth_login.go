@@ -182,6 +182,29 @@ func sendLoginTelemetry(cmd *cobra.Command, telemetryWrapper wrappers.TelemetryW
 	}
 }
 
+// loginFailureTokenTimeout bounds how long reporting a failed sign-in may wait on IAM for a stored token,
+// the same cap a hook telemetry POST has.
+const loginFailureTokenTimeout = time.Second
+
+// storedAccessTokenWithin returns a token for the stored credential, or "" when there is none or IAM does
+// not answer within the timeout.
+func storedAccessTokenWithin(timeout time.Duration) string {
+	result := make(chan string, 1)
+	go func() {
+		token, err := wrappers.GetAccessToken()
+		if err != nil {
+			token = ""
+		}
+		result <- strings.TrimSpace(token)
+	}()
+	select {
+	case token := <-result:
+		return token
+	case <-time.After(timeout):
+		return ""
+	}
+}
+
 // sendLoginFailureTelemetry reports a sign-in that never produced a token. It is best effort: auth login
 // runs in a fresh process, while hook telemetry posts through a short-lived in-memory token cache.
 // Seed that cache from any stored credential so a failed re-login can still report the failure. A
@@ -192,7 +215,7 @@ func sendLoginFailureTelemetry(cmd *cobra.Command, telemetryWrapper wrappers.Tel
 		return
 	}
 	failedAt := time.Now()
-	if token, err := wrappers.GetAccessToken(); err == nil && strings.TrimSpace(token) != "" {
+	if token := storedAccessTokenWithin(loginFailureTokenTimeout); token != "" {
 		wrappers.CacheAuthenticatedAccessToken(token)
 	}
 	errorCode := hooktelemetry.ErrorCode(loginErr)

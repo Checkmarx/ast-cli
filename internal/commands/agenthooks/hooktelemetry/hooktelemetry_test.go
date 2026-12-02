@@ -40,6 +40,12 @@ func TestSanitizeRepoURL(t *testing.T) {
 		{"ssh://git@github.com:22/acme/repo.git", "https://github.com/acme/repo"},
 		{"git@github.com:acme/repo.git", "https://github.com/acme/repo"},
 		{"https://dev.azure.com:443/org/proj/_git/repo/", "https://dev.azure.com/org/proj/_git/repo"},
+		{"https://github.com/acme/repo@v1", "https://github.com/acme/repo@v1"},
+		{"https://token@github.com/acme/repo@v1", "https://github.com/acme/repo@v1"},
+		{"https://github.com?token=abc", "https://github.com"},
+		{"https://[::1]/acme/repo", "https://[::1]/acme/repo"},
+		{"https://[::1]:8443/acme/repo.git", "https://[::1]/acme/repo"},
+		{"ssh://git@[2001:db8::1]:22/acme/repo", "https://[2001:db8::1]/acme/repo"},
 		{`C:\work\repo`, ""},
 		{"/home/me/repo", ""},
 		{"", ""},
@@ -102,6 +108,18 @@ func TestLogScan(t *testing.T) {
 	assert.Equal(t, clean.StatusResult, "Critical=0, High=0, Medium=0, Low=0, Info=0")
 	_, hasSession := (*clean.EventAttributes)["aiAgentSessionId"]
 	assert.Assert(t, !hasSession)
+}
+
+func TestLogScanTotalCountMatchesTheSeveritiesReported(t *testing.T) {
+	t.Setenv("CX_COPILOT_HOST", "")
+	var event *wrappers.DataForAITelemetry
+	tel := mock.TelemetryMockWrapper{CustomSendAIDataToLog: func(data *wrappers.DataForAITelemetry) error {
+		event = data
+		return nil
+	}}
+	LogScan(tel, "Claude", "Asca", "", "", []string{"High", "Unrecognised", ""})
+	assert.Equal(t, event.TotalCount, 1)
+	assert.Equal(t, event.StatusResult, "Critical=0, High=1, Medium=0, Low=0, Info=0")
 }
 
 func TestPluginContext(t *testing.T) {

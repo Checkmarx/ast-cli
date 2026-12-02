@@ -192,7 +192,7 @@ func LogScan(telemetry wrappers.TelemetryWrapper, agent, engine, sessionID, work
 		Type: scanEventType, SubType: scanEventSubType, APIVersion: APIVersionV2,
 		AIProvider: agent, Agent: hostenv.TelemetryAgent(agent),
 		Engine: engine, ScanType: strings.ToLower(engine),
-		TotalCount: len(severities), ProblemSeverity: severity, StatusResult: statusResult,
+		TotalCount: countKnownSeverities(severities), ProblemSeverity: severity, StatusResult: statusResult,
 		UniqueID: wrappers.GetUniqueID(), AiAgentSessionId: sessionID,
 		EventAttributes: &attrs,
 	}
@@ -229,6 +229,20 @@ func LogScanFailure(telemetry wrappers.TelemetryWrapper, agent, engine, sessionI
 	}
 	Enrich(data, workDir)
 	_ = telemetry.SendAIDataToLog(data)
+}
+
+// countKnownSeverities counts the severities ScanSeveritySummary reports, so totalCount matches statusResult.
+func countKnownSeverities(severities []string) int {
+	total := 0
+	for _, s := range severities {
+		for _, known := range severityOrder {
+			if strings.EqualFold(s, known) {
+				total++
+				break
+			}
+		}
+	}
+	return total
 }
 
 // ScanSeveritySummary returns the highest detected severity and the counts for statusResult.
@@ -396,6 +410,21 @@ func originURL(workDir string) string {
 	return urls[0]
 }
 
+// hostWithoutPort drops a port so ssh and https remotes of the same repository match. A bracketed IPv6
+// host keeps its brackets; an unbracketed one has no port to drop.
+func hostWithoutPort(host string) string {
+	if strings.HasPrefix(host, "[") {
+		if end := strings.IndexByte(host, ']'); end >= 0 {
+			return host[:end+1]
+		}
+		return host
+	}
+	if strings.Count(host, ":") == 1 {
+		host, _, _ = strings.Cut(host, ":")
+	}
+	return host
+}
+
 // SanitizeRepoURL removes every credential from a git remote URL so it is safe to send: the userinfo of
 // any scheme (tokens, passwords and usernames), the query and the fragment. An SCP-style remote
 // (git@host:org/repo) becomes https://host/org/repo. A local path, or anything unrecognised, returns "".
@@ -407,11 +436,16 @@ func SanitizeRepoURL(raw string) string {
 	var host, path string
 	if i := strings.Index(raw, schemeSeparator); i >= 0 {
 		rest := raw[i+len(schemeSeparator):]
-		if at := strings.LastIndexByte(rest, '@'); at >= 0 {
-			rest = rest[at+1:]
+		// Userinfo can only sit in the authority, so look for '@' before the first '/', '?' or '#'. An '@'
+		// later on belongs to the path (https://host/org/repo@v1).
+		authority, tail := rest, ""
+		if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+			authority, tail = rest[:end], rest[end:]
 		}
-		host, path, _ = strings.Cut(rest, "/")
-		path = "/" + path
+		if at := strings.LastIndexByte(authority, '@'); at >= 0 {
+			authority = authority[at+1:]
+		}
+		host, path = authority, tail
 	} else {
 		// SCP-style: [user@]host:path. A Windows drive (C:\...) or a bare path has no host part.
 		colon := strings.IndexByte(raw, ':')
@@ -427,10 +461,7 @@ func SanitizeRepoURL(raw string) string {
 	if j := strings.IndexAny(path, "?#"); j >= 0 {
 		path = path[:j]
 	}
-	// Drop a port so ssh and https remotes of the same repository match.
-	if k := strings.LastIndexByte(host, ':'); k >= 0 {
-		host = host[:k]
-	}
+	host = hostWithoutPort(host)
 	if host == "" {
 		return ""
 	}
