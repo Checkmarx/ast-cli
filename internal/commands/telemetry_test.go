@@ -13,6 +13,7 @@ import (
 	"gotest.tools/assert"
 )
 
+//nolint:goconst // test fixtures repeat values on purpose
 func TestParseEventAttributes(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -47,6 +48,7 @@ func TestParseEventAttributes(t *testing.T) {
 	}
 }
 
+//nolint:goconst // test fixtures repeat values on purpose
 func TestRunTelemetryAI_PassesEventAttributesAndSessionID(t *testing.T) {
 	originalSessionID := viper.GetString(params.SessionIDConfigKey)
 	defer viper.Set(params.SessionIDConfigKey, originalSessionID)
@@ -77,6 +79,37 @@ func TestRunTelemetryAI_PassesEventAttributesAndSessionID(t *testing.T) {
 		"vulnerabilityId": "CVE-2021-44228",
 		"remediationMode": "DevAssist",
 	})
+}
+
+//nolint:goconst // test fixtures repeat values on purpose
+func TestRunTelemetryAI_AuthenticationWithoutAgentSkipsSend(t *testing.T) {
+	originalSessionID := viper.GetString(params.SessionIDConfigKey)
+	t.Cleanup(func() { viper.Set(params.SessionIDConfigKey, originalSessionID) })
+	viper.Set(params.SessionIDConfigKey, "existing-session")
+
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{name: "omitted"},
+		{name: "blank", args: []string{"--agent", " "}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			called := false
+			cmd := NewTelemetryCommand(mock.TelemetryMockWrapper{
+				CustomSendAIDataToLog: func(_ *wrappers.DataForAITelemetry) error {
+					called = true
+					return nil
+				},
+			})
+			cmd.SetOut(io.Discard)
+			cmd.SetArgs(append([]string{"ai", "--type", "authentication", "--status", "success"}, tc.args...))
+
+			assert.NilError(t, cmd.Execute())
+			assert.Assert(t, !called, "authentication telemetry should be skipped")
+			assert.Equal(t, viper.GetString(params.SessionIDConfigKey), "existing-session")
+		})
+	}
 }
 
 func TestRunTelemetryAI_SendToLogSuccess(t *testing.T) {

@@ -114,7 +114,7 @@ func NewAuthCommand(authWrapper wrappers.AuthWrapper, telemetryWrapper wrappers.
 		},
 		RunE: validLogin(telemetryWrapper),
 	}
-	authCmd.AddCommand(createClientCmd, validLoginCmd, newAuthLoginCommand(), newAuthLogoutCommand())
+	authCmd.AddCommand(createClientCmd, validLoginCmd, newAuthLoginCommand(telemetryWrapper), newAuthLogoutCommand())
 	return authCmd
 }
 
@@ -143,8 +143,8 @@ func validLogin(telemetryWrapper wrappers.TelemetryWrapper) func(cmd *cobra.Comm
 				if uniqueID != "" {
 					telemetryErr := telemetryWrapper.SendAIDataToLog(&wrappers.DataForAITelemetry{
 						UniqueID: uniqueID,
-						Type:     "authentication",
-						SubType:  "authentication",
+						Type:     authenticationEventType,
+						SubType:  authenticationEventType,
 					})
 					if telemetryErr != nil {
 						logger.PrintIfVerbose("Failed to send telemetry data: " + telemetryErr.Error())

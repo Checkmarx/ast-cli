@@ -4,12 +4,18 @@ package commands
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/hooktelemetry"
 	"github.com/checkmarx/ast-cli/internal/credentialstore"
 	"github.com/checkmarx/ast-cli/internal/params"
+	"github.com/checkmarx/ast-cli/internal/wrappers"
 	"github.com/checkmarx/ast-cli/internal/wrappers/configuration"
 	"github.com/checkmarx/ast-cli/internal/wrappers/mock"
 
@@ -237,5 +243,311 @@ func TestPersistLogin_PrintsSuccessMessage(t *testing.T) {
 	output := out.String()
 	if !strings.Contains(output, "Successfully authenticated to Checkmarx One server!") {
 		t.Errorf("expected success message in output, got: %q", output)
+	}
+}
+
+type telemetryAgentCase struct {
+	name  string
+	agent *string
+	want  string
+}
+
+//nolint:goconst // test fixtures repeat values on purpose
+func TestCompleteAuthLogin_TelemetryAgentAllowlist(t *testing.T) {
+	t.Setenv(params.AgentVersionEnv, "fallback-agent")
+	t.Setenv(params.CxPluginVersionEnv, "fallback-plugin")
+	cases := []telemetryAgentCase{
+		{name: "omitted"},
+		{name: "blank", agent: testLoginAgent(" ")},
+		{name: "default", agent: testLoginAgent("ASTCLI")},
+		{name: "other", agent: testLoginAgent("Copilot-VSCode")},
+		{name: "copilot", agent: testLoginAgent(" Copilot-CLI "), want: "Copilot-CLI"},
+		{name: "claude", agent: testLoginAgent("claude-cli"), want: "Claude-CLI"},
+		{name: "cursor", agent: testLoginAgent("cursor-cli"), want: "Cursor-CLI"},
+		{name: "gemini", agent: testLoginAgent("gemini-cli"), want: "Gemini-CLI"},
+		{name: "codex", agent: testLoginAgent("codex-cli"), want: "Codex-CLI"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) { runTelemetryAgentAllowlistCase(t, tc) })
+	}
+}
+
+func runTelemetryAgentAllowlistCase(t *testing.T, tc telemetryAgentCase) {
+	const credential = "test-login-credential"
+	withTempConfigDir(t)
+	store := swapCredentialResolver(t)
+	oldExpiry, oldSession := viper.Get(params.TokenExpirySecondsKey), viper.Get(params.SessionIDConfigKey)
+	t.Cleanup(func() {
+		viper.Set(params.TokenExpirySecondsKey, oldExpiry)
+		viper.Set(params.SessionIDConfigKey, oldSession)
+		wrappers.InvalidateAccessTokenCache()
+	})
+	viper.Set(params.TokenExpirySecondsKey, 120)
+	viper.Set(params.SessionIDConfigKey, "")
+	cmd := newAuthLoginCommand(nil)
+	setTelemetryLoginFlags(t, cmd, tc.agent)
+	calls := 0
+	telemetry := mock.TelemetryMockWrapper{CustomSendAIDataToLog: func(data *wrappers.DataForAITelemetry) error {
+		calls++
+		if store.Store[credentialstore.CredentialAPIKey] != credential {
+			t.Fatal("telemetry sent before credential was saved")
+		}
+		assertAuthenticationSuccessEvent(t, data, tc.want)
+		assertLoginMetadata(t, data)
+		return errors.New("telemetry unavailable")
+	}}
+	if err := completeAuthLogin(cmd, telemetry, credential, "test-access-token", "OAuth"); err != nil {
+		t.Fatal(err)
+	}
+	assertAllowlistOutcome(t, tc.want, calls)
+	if store.Store[credentialstore.CredentialAPIKey] != credential {
+		t.Fatal("login credential was not saved")
+	}
+}
+
+//nolint:goconst // test fixtures repeat values on purpose
+func setTelemetryLoginFlags(t *testing.T, cmd *cobra.Command, agent *string) {
+	t.Helper()
+	for flag, value := range map[string]string{
+		params.AgentVersionFlag: "1.2.3", params.CxPluginVersionFlag: "4.5.6", params.AIAgentSessionIDFlag: "current-session",
+	} {
+		if err := cmd.Flags().Set(flag, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd.Flags().String(params.AgentFlag, params.DefaultAgent, "")
+	if agent != nil {
+		if err := cmd.Flags().Set(params.AgentFlag, *agent); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func assertAuthenticationSuccessEvent(t *testing.T, data *wrappers.DataForAITelemetry, want string) {
+	t.Helper()
+	if data.Agent != want || data.Type != authenticationEventType ||
+		data.SubType != authenticationEventType || data.Status != hooktelemetry.StatusSuccess ||
+		data.StatusResult != "Authentication successful." || data.AIProvider+"-CLI" != want ||
+		data.SessionID == "" || (*data.EventAttributes)["authMethod"] != "OAuth" {
+		t.Fatalf("unexpected authentication telemetry: %+v", data)
+	}
+}
+
+//nolint:goconst // test fixtures repeat values on purpose
+func assertLoginMetadata(t *testing.T, data *wrappers.DataForAITelemetry) {
+	t.Helper()
+	if data.AgentVersion != "1.2.3" || data.CxPluginVersion != "4.5.6" ||
+		data.AIProvider == "" || data.AiAgentSessionId != "current-session" ||
+		(*data.EventAttributes)["aiAgentSessionId"] != "current-session" {
+		t.Fatalf("missing login metadata: %+v", data)
+	}
+}
+
+func assertAllowlistOutcome(t *testing.T, want string, calls int) {
+	t.Helper()
+	if want == "" {
+		if calls != 0 || viper.GetString(params.SessionIDConfigKey) != "" {
+			t.Fatal("non-eligible login sent telemetry or generated a session ID")
+		}
+	} else if calls != 1 || readYamlKey(t, params.SessionIDConfigKey) == "" {
+		t.Fatal("eligible login should send one event and persist a session ID")
+	}
+}
+
+func testLoginAgent(agent string) *string {
+	return &agent
+}
+
+//nolint:goconst // test fixtures repeat values on purpose
+func TestLoginTelemetryData_PluginContextFallback(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv(params.AgentVersionEnv, "")
+	t.Setenv(params.CxPluginVersionEnv, "")
+	dir := filepath.Join(home, ".checkmarx", "agent-logs", "claude")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	content := "CX_AGENT_VERSION=2.1.4\nCX_PLUGIN_VERSION=1.0.5\nCX_PLUGIN_TYPE=CLI\n"
+	if err := os.WriteFile(filepath.Join(dir, "cx_telemetry_context"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := newAuthLoginCommand(nil)
+	data, _ := loginTelemetryData(cmd, "Claude-CLI", "APIKey")
+	if data.AgentVersion != "2.1.4" || data.CxPluginVersion != "1.0.5" {
+		t.Fatalf("context file should fill missing versions: %+v", data)
+	}
+
+	if err := cmd.Flags().Set(params.AgentVersionFlag, "9.9.9"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(params.CxPluginVersionEnv, "8.8.8")
+	data, _ = loginTelemetryData(cmd, "Claude-CLI", "APIKey")
+	if data.AgentVersion != "9.9.9" || data.CxPluginVersion != "8.8.8" {
+		t.Fatalf("flags and environment must win over the context file: %+v", data)
+	}
+
+	data, _ = loginTelemetryData(newAuthLoginCommand(nil), "Codex-CLI", "APIKey")
+	if data.AgentVersion != "" {
+		t.Fatalf("another agent's context file must not be used: %+v", data)
+	}
+}
+
+func TestRunAuthLogin_InvalidAPIKeyKeepsCredential(t *testing.T) {
+	withTempConfigDir(t)
+	store := swapCredentialResolver(t)
+	const oldCredential = "existing-credential"
+	store.Store[credentialstore.CredentialAPIKey] = oldCredential
+	cmd, _, _ := newBufferedCmd()
+	cmd.Flags().String(params.AstAPIKeyFlag, "", "")
+	if err := cmd.Flags().Set(params.AstAPIKeyFlag, "not-a-token"); err != nil {
+		t.Fatal(err)
+	}
+	if err := runAuthLogin(cmd, nil); err == nil {
+		t.Fatal("expected API-key verification to fail")
+	}
+	if store.Store[credentialstore.CredentialAPIKey] != oldCredential {
+		t.Fatal("invalid API key replaced the existing credential")
+	}
+}
+
+func TestCompleteAuthLogin_CredentialSaveFailure(t *testing.T) {
+	path := filepath.Join(withTempConfigDir(t), "checkmarxcli.yaml")
+	store := mock.NewCredentialStoreMock()
+	store.SetErr = errors.New("mock credential store failure")
+	credentialstore.SetDefaultResolverForTest(credentialstore.NewResolver(path, credentialstore.PolicyRequired, store))
+	t.Cleanup(credentialstore.ResetForTest)
+	oldExpiry, oldSession := viper.Get(params.TokenExpirySecondsKey), viper.Get(params.SessionIDConfigKey)
+	t.Cleanup(func() {
+		viper.Set(params.TokenExpirySecondsKey, oldExpiry)
+		viper.Set(params.SessionIDConfigKey, oldSession)
+		wrappers.InvalidateAccessTokenCache()
+	})
+	viper.Set(params.TokenExpirySecondsKey, 120)
+	viper.Set(params.SessionIDConfigKey, "previous-session")
+	cmd, _, _ := newBufferedCmd()
+	cmd.Flags().String(params.AgentFlag, params.DefaultAgent, "")
+	if err := cmd.Flags().Set(params.AgentFlag, "copilot-cli"); err != nil {
+		t.Fatal(err)
+	}
+	var event *wrappers.DataForAITelemetry
+	telemetry := mock.TelemetryMockWrapper{CustomSendAIDataToLog: func(data *wrappers.DataForAITelemetry) error {
+		event = data
+		return nil
+	}}
+	if err := completeAuthLogin(cmd, telemetry, "test-credential", "test-access-token", "APIKey"); err == nil {
+		t.Fatal("expected credential save to fail")
+	}
+	if event == nil || event.Status != hooktelemetry.StatusFailure || event.SessionID != "" ||
+		!strings.HasPrefix(event.StatusResult, "Authentication failed. Reason: credential_save_failed, Error Code: ") ||
+		(*event.EventAttributes)["reasonCode"] != loginCredentialSaveFailed {
+		t.Fatalf("unexpected login failure: %+v", event)
+	}
+	if got := viper.GetString(params.SessionIDConfigKey); got != "previous-session" {
+		t.Fatalf("existing session changed: %q", got)
+	}
+}
+
+//nolint:goconst // test fixtures repeat values on purpose
+func TestRunAuthLogin_UnsentFailureIsKeptForThePlugin(t *testing.T) {
+	withTempConfigDir(t)
+	swapCredentialResolver(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	dir := filepath.Join(home, ".checkmarx", "agent-logs", "claude")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	queued := filepath.Join(dir, "cx_failed_logins.json")
+	login := func(sendErr error) {
+		cmd, _, _ := newBufferedCmd()
+		cmd.Flags().String(params.AstAPIKeyFlag, "", "")
+		cmd.Flags().String(params.AgentFlag, params.DefaultAgent, "")
+		for flag, value := range map[string]string{params.AstAPIKeyFlag: "not-a-token", params.AgentFlag: "claude-cli"} {
+			if err := cmd.Flags().Set(flag, value); err != nil {
+				t.Fatal(err)
+			}
+		}
+		telemetry := mock.TelemetryMockWrapper{CustomSendAIDataToLog: func(*wrappers.DataForAITelemetry) error {
+			return sendErr
+		}}
+		if err := runAuthLogin(cmd, telemetry); err == nil {
+			t.Fatal("expected API-key verification to fail")
+		}
+	}
+
+	login(nil)
+	if _, err := os.Stat(queued); !os.IsNotExist(err) {
+		t.Fatalf("a failure cx sent must not be kept for the plugin: %v", err)
+	}
+
+	before := time.Now()
+	login(errors.New("no token"))
+	raw, err := os.ReadFile(queued)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var failures []hooktelemetry.FailedLogin
+	if err := json.Unmarshal(raw, &failures); err != nil {
+		t.Fatal(err)
+	}
+	if len(failures) != 1 || failures[0].Method != "APIKey" || failures[0].Reason != apiKeyAuthenticationFailed ||
+		failures[0].ErrorCode != "Unknown" || failures[0].At < float64(before.Unix()) {
+		t.Fatalf("unexpected kept failure: %s", raw)
+	}
+}
+
+func TestRunAuthLogin_FailureSendsTelemetry(t *testing.T) {
+	withTempConfigDir(t)
+	swapCredentialResolver(t)
+	cases := []struct{ name, agent string }{{"eligible agent", "claude-cli"}, {"no agent", ""}}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) { runLoginFailureTelemetryCase(t, tc.agent) })
+	}
+}
+
+func runLoginFailureTelemetryCase(t *testing.T, agent string) {
+	cmd, _, _ := newBufferedCmd()
+	cmd.Flags().String(params.AstAPIKeyFlag, "", "")
+	cmd.Flags().String(params.AgentFlag, params.DefaultAgent, "")
+	if err := cmd.Flags().Set(params.AstAPIKeyFlag, "not-a-token"); err != nil {
+		t.Fatal(err)
+	}
+	if agent != "" {
+		if err := cmd.Flags().Set(params.AgentFlag, agent); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var events []*wrappers.DataForAITelemetry
+	telemetry := mock.TelemetryMockWrapper{CustomSendAIDataToLog: func(data *wrappers.DataForAITelemetry) error {
+		events = append(events, data)
+		return nil
+	}}
+	if err := runAuthLogin(cmd, telemetry); err == nil {
+		t.Fatal("expected API-key verification to fail")
+	}
+	if agent == "" {
+		if len(events) != 0 {
+			t.Fatalf("login without an agent sent telemetry: %+v", events)
+		}
+		return
+	}
+	if len(events) != 1 {
+		t.Fatalf("got %d events, want 1", len(events))
+	}
+	assertAPIKeyFailureEvent(t, events[0])
+}
+
+func assertAPIKeyFailureEvent(t *testing.T, event *wrappers.DataForAITelemetry) {
+	t.Helper()
+	if event.Type != authenticationEventType || event.Agent != "Claude-CLI" || event.AIProvider != "Claude" ||
+		event.Status != hooktelemetry.StatusFailure || event.SessionID != "" ||
+		!strings.HasPrefix(event.StatusResult, "Authentication failed. Reason: api_key_authentication_failed, Error Code: ") ||
+		(*event.EventAttributes)["reasonCode"] != apiKeyAuthenticationFailed ||
+		(*event.EventAttributes)["authMethod"] != "APIKey" {
+		t.Fatalf("unexpected login failure telemetry: %+v", event)
 	}
 }
