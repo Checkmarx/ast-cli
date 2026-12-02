@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 
 	commonParams "github.com/checkmarx/ast-cli/internal/params"
 	"github.com/spf13/viper"
@@ -58,10 +59,24 @@ func (r *ResultsHTTPWrapper) GetAllResultsByScanID(params map[string]string) (
 }
 func getResultsWithPagination(resultPath string, queryParams map[string]string, slice *[]ScanResultsCollection) (*WebError, error) {
 	clientTimeout := viper.GetUint(commonParams.ClientTimeoutKey)
+	// Page through a copy so the caller's params (reused by API-security calls) never get the page offset written into them.
+	pageParams := make(map[string]string, len(queryParams))
+	for k, v := range queryParams {
+		pageParams[k] = v
+	}
+	// offset = pages to skip (Swagger); base 0 when unset keeps the original 0,1,2... sequence.
+	base := 0
+	if v, ok := pageParams[offset]; ok {
+		n, convErr := strconv.Atoi(v)
+		if convErr != nil || n < 0 {
+			return nil, errors.Errorf("offset must be a non-negative integer, got %q", v)
+		}
+		base = n
+	}
 	var currentPage = 0
 	for {
-		queryParams[offset] = fmt.Sprintf("%d", currentPage)
-		target, hasNextPage, weberr, err := getResultsByOffset(resultPath, queryParams, clientTimeout)
+		pageParams[offset] = strconv.Itoa(base + currentPage)
+		target, hasNextPage, weberr, err := getResultsByOffset(resultPath, pageParams, clientTimeout)
 		if err != nil {
 			return nil, err
 		}

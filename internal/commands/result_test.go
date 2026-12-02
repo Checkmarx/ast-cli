@@ -52,9 +52,15 @@ func TestResultHelp(t *testing.T) {
 func TestResultsExitCode_CompletedScan_PrintCorrectInfoToConsole(t *testing.T) {
 	model := wrappers.ScanResponseModel{ID: "MOCK", Status: wrappers.ScanCompleted, Engines: []string{params.ScaType, params.SastType, params.KicsType}}
 	results := getScannerResponse("", &model)
-	assert.Equal(t, len(results), 1, "")
-	assert.Equal(t, results[0].ScanID, "MOCK", "")
-	assert.Equal(t, results[0].Status, wrappers.ScanCompleted, "")
+	assert.Equal(t, len(results), 1, "Should return only overall status when no engines are failed")
+	found := false
+	for _, r := range results {
+		if r.ScanID == "MOCK" {
+			found = true
+			assert.Equal(t, r.Status, wrappers.ScanCompleted, "")
+		}
+	}
+	assert.Assert(t, found, "Should find MOCK scan result by ScanID")
 }
 
 func TestResultsExitCode_OnFailedKicsScanner_PrintCorrectFailedScannerInfoToConsole(t *testing.T) {
@@ -286,7 +292,7 @@ func TestFilterScsResultsByAgent_ShouldIncludeSCSAndSAST(t *testing.T) {
 	assert.Equal(t, len(filteredResults.Results), 2, "Expected 2 results (SCS and SAST) after filtering for Visual Studio agent")
 }
 
-func TestResultsExitCode_OnCanceledScan_PrintOnlyScanIDAndStatusCanceledToConsole(t *testing.T) {
+func TestResultsExitCode_OnCanceledScanNoFilter_ReturnOverallStatusAndFailedEngines(t *testing.T) {
 	model := wrappers.ScanResponseModel{
 		ID:     "fake-scan-id-kics-fail-sast-canceled-id",
 		Status: wrappers.ScanCanceled,
@@ -299,12 +305,25 @@ func TestResultsExitCode_OnCanceledScan_PrintOnlyScanIDAndStatusCanceledToConsol
 
 	results := getScannerResponse("", &model)
 
-	assert.Equal(t, len(results), 1, "Scanner results should be empty")
-	assert.Equal(t, results[0].ScanID, "fake-scan-id-kics-fail-sast-canceled-id", "")
-	assert.Equal(t, results[0].Status, wrappers.ScanCanceled, "")
+	assert.Equal(t, len(results), 2, "Should return overall status + failed engines")
+
+	// Find overall status by ScanID (order-independent)
+	var overallFound, kiksFound bool
+	for _, r := range results {
+		if r.ScanID == "fake-scan-id-kics-fail-sast-canceled-id" {
+			assert.Equal(t, r.Status, wrappers.ScanCanceled, "Overall status should be Canceled")
+			overallFound = true
+		}
+		if r.Name == "kics" {
+			assert.Equal(t, r.Status, wrappers.ScanFailed, "kics engine should be Failed")
+			kiksFound = true
+		}
+	}
+	assert.Assert(t, overallFound, "Should find overall status")
+	assert.Assert(t, kiksFound, "Should find kics failed engine")
 }
 
-func TestResultsExitCode_OnCanceledScanWithRequestedSuccessfulScanner_PrintOnlyScanIDAndStatusCanceledToConsole(t *testing.T) {
+func TestResultsExitCode_OnCanceledScanWithSastFilter_ReturnOnlySastEngine(t *testing.T) {
 	model := wrappers.ScanResponseModel{
 		ID:     "fake-scan-id-kics-fail-sast-canceled-id",
 		Status: wrappers.ScanCanceled,
@@ -317,12 +336,12 @@ func TestResultsExitCode_OnCanceledScanWithRequestedSuccessfulScanner_PrintOnlyS
 
 	results := getScannerResponse("sast", &model)
 
-	assert.Equal(t, len(results), 1, "Scanner results should be empty")
-	assert.Equal(t, results[0].ScanID, "fake-scan-id-kics-fail-sast-canceled-id", "")
-	assert.Equal(t, results[0].Status, wrappers.ScanCanceled, "")
+	assert.Equal(t, len(results), 1, "Should return only requested engine when filter is sast")
+	assert.Equal(t, results[0].Name, "sast", "Should return sast engine")
+	assert.Equal(t, results[0].Status, wrappers.ScanCompleted, "sast status should be Completed")
 }
 
-func TestResultsExitCode_OnCanceledScanWithRequestedFailedScanner_PrintOnlyScanIDAndStatusCanceledToConsole(t *testing.T) {
+func TestResultsExitCode_OnCanceledScanWithKicsFilter_ReturnOnlyKicsFailedEngine(t *testing.T) {
 	model := wrappers.ScanResponseModel{
 		ID:     "fake-scan-id-kics-fail-sast-canceled-id",
 		Status: wrappers.ScanCanceled,
@@ -335,9 +354,10 @@ func TestResultsExitCode_OnCanceledScanWithRequestedFailedScanner_PrintOnlyScanI
 
 	results := getScannerResponse("kics", &model)
 
-	assert.Equal(t, len(results), 1, "Scanner results should be empty")
-	assert.Equal(t, results[0].ScanID, "fake-scan-id-kics-fail-sast-canceled-id", "")
-	assert.Equal(t, results[0].Status, wrappers.ScanCanceled, "")
+	assert.Equal(t, len(results), 1, "Should return only requested engine when filter is kics")
+	assert.Equal(t, results[0].Name, "kics", "Should return kics engine")
+	assert.Equal(t, results[0].Status, wrappers.ScanFailed, "kics status should be Failed")
+	assert.Equal(t, results[0].Details, "error message from kics scanner", "Should include error details")
 }
 
 func TestResultsExitCode_NoScanIdSent_FailCommandWithError(t *testing.T) {
@@ -580,7 +600,7 @@ func TestRunGetResultsByScanIdPDFFormatWithContainers(t *testing.T) {
 
 func TestRunGetResultsByScanIdWrongFormat(t *testing.T) {
 	err := execCmdNotNilAssertion(t, "results", "show", "--scan-id", "MOCK", "--report-format", "invalidFormat")
-	assert.Equal(t, err.Error(), "bad report format invalidFormat", "Wrong expected error message")
+	assert.Assert(t, strings.HasPrefix(err.Error(), "Invalid report format"), "Wrong expected error message: %s", err.Error())
 }
 
 func TestRunGetResultsByScanIdWithWrongFilterFormat(t *testing.T) {
@@ -2345,4 +2365,111 @@ func TestParseSonarAllLocationsAreValid(t *testing.T) {
 	for _, location := range issues[0].SecondaryLocations {
 		asserts.NotNil(t, location.TextRange, "secondary locations must always carry a textRange")
 	}
+}
+
+func TestSanitizeScannerNames_MapsIacSecurityToKics(t *testing.T) {
+	result := sanitizeScannerNames("iac-security")
+	assert.Equal(t, len(result), 1, "Should return one mapped entry")
+	_, exists := result["kics"]
+	assert.Assert(t, exists, "Should map iac-security to kics")
+}
+
+func TestSanitizeScannerNames_MapsApiSecurityToApisec(t *testing.T) {
+	result := sanitizeScannerNames("api-security")
+	assert.Equal(t, len(result), 1, "Should return one mapped entry")
+	_, exists := result["apisec"]
+	assert.Assert(t, exists, "Should map api-security to apisec")
+}
+
+func TestSanitizeScannerNames_MapsMultipleMixed(t *testing.T) {
+	result := sanitizeScannerNames("sast,iac-security,api-security,sca")
+	assert.Equal(t, len(result), 4, "Should return four mapped entries")
+	_, sastExists := result["sast"]
+	_, kicsExists := result["kics"]
+	_, apisecExists := result["apisec"]
+	_, scaExists := result["sca"]
+	assert.Assert(t, sastExists, "Should have sast")
+	assert.Assert(t, kicsExists, "Should have kics (mapped from iac-security)")
+	assert.Assert(t, apisecExists, "Should have apisec (mapped from api-security)")
+	assert.Assert(t, scaExists, "Should have sca")
+}
+
+func TestSanitizeScannerNames_HandlesWhitespace(t *testing.T) {
+	result := sanitizeScannerNames(" iac-security , api-security ")
+	assert.Equal(t, len(result), 2, "Should return two mapped entries")
+	_, kicsExists := result["kics"]
+	_, apisecExists := result["apisec"]
+	assert.Assert(t, kicsExists, "Should have kics (mapped from trimmed iac-security)")
+	assert.Assert(t, apisecExists, "Should have apisec (mapped from trimmed api-security)")
+}
+
+func TestGetScannerResponse_WithIacSecurityFilter_ReturnsMappedKicsResults(t *testing.T) {
+	model := wrappers.ScanResponseModel{
+		ID:     "scan-with-iac-failure",
+		Status: wrappers.ScanFailed,
+		StatusDetails: []wrappers.StatusInfo{
+			{Status: wrappers.ScanCompleted, Name: "sast"},
+			{Status: wrappers.ScanFailed, Name: "kics", Details: "IaC scan failed", ErrorCode: 1001},
+		},
+	}
+
+	results := getScannerResponse("iac-security", &model)
+
+	assert.Equal(t, len(results), 1, "Should return one result for iac-security filter (mapped to kics)")
+	assert.Equal(t, results[0].Name, "kics", "Should return kics engine result")
+	assert.Equal(t, results[0].Status, wrappers.ScanFailed, "Should have failed status")
+	assert.Equal(t, results[0].Details, "IaC scan failed", "Should include error details")
+}
+
+func TestGetScannerResponse_WithApiSecurityFilter_ReturnsMappedApisecResults(t *testing.T) {
+	model := wrappers.ScanResponseModel{
+		ID:     "scan-with-api-failure",
+		Status: wrappers.ScanFailed,
+		StatusDetails: []wrappers.StatusInfo{
+			{Status: wrappers.ScanCompleted, Name: "sast"},
+			{Status: wrappers.ScanFailed, Name: "apisec", Details: "API security scan failed", ErrorCode: 2001},
+		},
+	}
+
+	results := getScannerResponse("api-security", &model)
+
+	assert.Equal(t, len(results), 1, "Should return one result for api-security filter (mapped to apisec)")
+	assert.Equal(t, results[0].Name, "apisec", "Should return apisec engine result")
+	assert.Equal(t, results[0].Status, wrappers.ScanFailed, "Should have failed status")
+	assert.Equal(t, results[0].Details, "API security scan failed", "Should include error details")
+}
+
+func TestValidateExitCodeScanTypes_ValidSingleType(t *testing.T) {
+	err := validateExitCodeScanTypes("sast")
+	assert.NilError(t, err)
+}
+
+func TestValidateExitCodeScanTypes_ValidMultipleTypes(t *testing.T) {
+	err := validateExitCodeScanTypes("sast,sca,iac-security,api-security,aisc")
+	assert.NilError(t, err)
+}
+
+func TestValidateExitCodeScanTypes_TrailingCommaSkipped(t *testing.T) {
+	err := validateExitCodeScanTypes("sast,")
+	assert.NilError(t, err, "trailing comma should be skipped, not error")
+}
+
+func TestValidateExitCodeScanTypes_MultipleEmptySegments(t *testing.T) {
+	err := validateExitCodeScanTypes("sast,,sca")
+	assert.NilError(t, err, "empty segments should be skipped")
+}
+
+func TestValidateExitCodeScanTypes_WhitespaceSegments(t *testing.T) {
+	err := validateExitCodeScanTypes("sast, , sca")
+	assert.NilError(t, err, "whitespace-only segments should be skipped")
+}
+
+func TestValidateExitCodeScanTypes_InvalidType(t *testing.T) {
+	err := validateExitCodeScanTypes("invalid")
+	assert.ErrorContains(t, err, "Invalid scan-type: invalid")
+}
+
+func TestValidateExitCodeScanTypes_InvalidWithValid(t *testing.T) {
+	err := validateExitCodeScanTypes("sast,invalid,sca")
+	assert.ErrorContains(t, err, "Invalid scan-type: invalid")
 }
