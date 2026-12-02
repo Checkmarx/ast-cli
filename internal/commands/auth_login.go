@@ -72,7 +72,7 @@ func newAuthLoginCommand(telemetryWrapper wrappers.TelemetryWrapper) *cobra.Comm
 }
 
 func runAuthLogin(cmd *cobra.Command, telemetryWrapper wrappers.TelemetryWrapper) (resultErr error) {
-	method, failureReason := authMethodOAuth, "browser_authentication_failed"
+	method, failureReason := authMethodOAuth, browserAuthenticationFailed
 	defer func() {
 		if resultErr == nil {
 			return
@@ -88,7 +88,7 @@ func runAuthLogin(cmd *cobra.Command, telemetryWrapper wrappers.TelemetryWrapper
 		}
 	}()
 	if cmd.Flags().Changed(params.AstAPIKeyFlag) {
-		method, failureReason = authMethodAPIKey, "api_key_authentication_failed"
+		method, failureReason = authMethodAPIKey, apiKeyAuthenticationFailed
 		apiKey, err := cmd.Flags().GetString(params.AstAPIKeyFlag)
 		if err != nil || strings.TrimSpace(apiKey) == "" {
 			return errors.New("--apikey requires a nonempty API key")
@@ -159,6 +159,9 @@ func loginTelemetryAgent(cmd *cobra.Command) string {
 const (
 	authMethodOAuth  = "OAuth"
 	authMethodAPIKey = "APIKey"
+
+	browserAuthenticationFailed = "browser_authentication_failed"
+	apiKeyAuthenticationFailed  = "api_key_authentication_failed"
 
 	agentCopilotCLI = "Copilot-CLI"
 	agentClaudeCLI  = "Claude-CLI"

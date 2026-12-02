@@ -494,7 +494,7 @@ func TestRunAuthLogin_UnsentFailureIsKeptForThePlugin(t *testing.T) {
 	if err := json.Unmarshal(raw, &failures); err != nil {
 		t.Fatal(err)
 	}
-	if len(failures) != 1 || failures[0].Method != "APIKey" || failures[0].Reason != "api_key_authentication_failed" ||
+	if len(failures) != 1 || failures[0].Method != "APIKey" || failures[0].Reason != apiKeyAuthenticationFailed ||
 		failures[0].ErrorCode != "Unknown" || failures[0].At < float64(before.Unix()) {
 		t.Fatalf("unexpected kept failure: %s", raw)
 	}
@@ -546,7 +546,7 @@ func assertAPIKeyFailureEvent(t *testing.T, event *wrappers.DataForAITelemetry) 
 	if event.Type != authenticationEventType || event.Agent != "Claude-CLI" || event.AIProvider != "Claude" ||
 		event.Status != hooktelemetry.StatusFailure || event.SessionID != "" ||
 		!strings.HasPrefix(event.StatusResult, "Authentication failed. Reason: api_key_authentication_failed, Error Code: ") ||
-		(*event.EventAttributes)["reasonCode"] != "api_key_authentication_failed" ||
+		(*event.EventAttributes)["reasonCode"] != apiKeyAuthenticationFailed ||
 		(*event.EventAttributes)["authMethod"] != "APIKey" {
 		t.Fatalf("unexpected login failure telemetry: %+v", event)
 	}
