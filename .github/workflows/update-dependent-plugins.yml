@@ -1,0 +1,24 @@
+name: Update dependent plugins
+
+# Run manually after the release is published (the release workflow creates a draft).
+# Opens the CLI version-update PRs in the wrappers and plugins; waits for approval
+# in the release environment.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Published ast-cli release tag (e.g. 2.3.72)'
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  update-dependent-plugins:
+    name: Update dependent plugins
+    permissions:
+      contents: read  # read the published release
+      id-token: write  # for the AWS role (OIDC) in the dispatch workflow
+    uses: Checkmarx/plugins-release-workflow/.github/workflows/dispatch-workflow.yml@84b423985ac73b92847d17dafc6fb18467598863 # main
+    with:
+      tag: ${{ inputs.tag }}
