@@ -140,8 +140,8 @@ func cxBeforeFileEdit(ev agenthooks.FileEditEvent) agenthooks.FileEditVerdict {
 	// Each engine below is skipped (not just its verdict ignored) when the developer switched it off in
 	// ~/.checkmarx/cx-onboarding.properties; an unreadable config leaves every engine on.
 	// cx_severity_threshold (same file): a deny whose highest severity is below the threshold is let
-	// through for ASCA, KICS, SCA and secrets. Malicious packages and an unknown severity
-	// are never relaxed. A blank or invalid threshold means low (nothing filtered).
+	// through for ASCA, KICS, SCA and secrets. Malicious packages and an empty or unexpected severity
+	// are never relaxed; an unrated (None/Unknown) severity is always let through, low threshold included. A blank or invalid threshold means low (nothing filtered).
 	if scannerOn(ev.Agent, scannerconfig.ASCA) {
 		if blocked, reason, context, severity := asca.ScanFileEdit(&ev, telemetryWrapper, agent); blocked && !belowThreshold(ev.Agent, severity) {
 			sessiontally.Add(ev.SessionID, engineAsca, 1, 1)

@@ -129,6 +129,7 @@ func TestBelowThreshold(t *testing.T) {
 	for sev, want := range map[string]bool{
 		"Low": true, "MEDIUM": true, "High": false, "Critical": false,
 		"": false, "Malicious": false, "weird": false, // unranked is never relaxed
+		"None": true, "unknown": true, // unrated is below every threshold
 	} {
 		if got := BelowThreshold(sev, RankLow); got != want {
 			t.Errorf("high threshold, %q: got %v, want %v", sev, got, want)

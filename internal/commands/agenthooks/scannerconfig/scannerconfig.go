@@ -173,6 +173,10 @@ const thresholdKey = "cx_severity_threshold"
 // package status such as "Malicious", an unexpected label) has no rank and is never relaxed.
 var severityRank = map[string]int{"low": 1, "medium": 2, "high": 3, "critical": 4}
 
+// unratedSeverity lists the labels for a finding that has no severity rating (a CVE without a score).
+// Such a finding is unknown, not dangerous, so it is below every threshold, low included, and never blocks.
+var unratedSeverity = map[string]bool{"none": true, "unknown": true}
+
 // RankLow and RankHigh are the severity ranks callers pass as a default when cx_severity_threshold is
 // blank, missing or invalid. RankLow filters nothing; RankHigh lets low/medium findings through.
 const (
@@ -216,7 +220,8 @@ func ideThresholdIn(path string, defaultRank int) int {
 }
 
 // BelowThreshold reports whether a deny whose highest severity is `severity` should be let through
-// because it is under cx_severity_threshold. An unranked severity returns false (keep blocking).
+// because it is under cx_severity_threshold. An unrated severity ("None", "Unknown") is under every
+// threshold and returns true; any other unranked severity returns false (keep blocking).
 // defaultRank is used when the threshold is blank, missing or invalid.
 func BelowThreshold(severity string, defaultRank int) bool {
 	return belowRank(severity, Threshold(defaultRank))
@@ -228,6 +233,10 @@ func IDEBelowThreshold(severity string, defaultRank int) bool {
 }
 
 func belowRank(severity string, threshold int) bool {
-	rank, ok := severityRank[strings.ToLower(strings.TrimSpace(severity))]
+	label := strings.ToLower(strings.TrimSpace(severity))
+	if unratedSeverity[label] {
+		return true
+	}
+	rank, ok := severityRank[label]
 	return ok && rank < threshold
 }

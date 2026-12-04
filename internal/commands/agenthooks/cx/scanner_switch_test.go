@@ -118,7 +118,9 @@ func TestCxBeforeFileEdit_SeverityThreshold(t *testing.T) {
 		{"high threshold lets medium through", "cx_severity_threshold=high\n", "MEDIUM", false},
 		{"high threshold blocks high", "cx_severity_threshold=high\n", "HIGH", true},
 		{"high threshold blocks critical", "cx_severity_threshold=high\n", "CRITICAL", true},
-		{"unknown severity is never relaxed", "cx_severity_threshold=critical\n", "", true},
+		{"empty severity is never relaxed", "cx_severity_threshold=critical\n", "", true},
+		{"unrated severity never blocks at low", "cx_severity_threshold=low\n", "None", false},
+		{"unrated severity never blocks at critical", "cx_severity_threshold=critical\n", "None", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
