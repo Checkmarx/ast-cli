@@ -82,25 +82,22 @@ const agentClaudeVSCode = "Claude-VSCode"
 // Code VS Code extension run the same plugin from the same ~/.claude/plugins folder, so CLAUDE_PLUGIN_ROOT
 // cannot tell them apart; the entrypoint can. VS Code and TERM_PROGRAM variables are not used: the
 // integrated terminal sets them, so a `claude` started there would look like VS Code.
+//
+// CLAUDE_CODE_EXECPATH is NOT used to tell VS Code forks (Cursor, Windsurf, ...) apart from real VS Code:
+// Claude Code hooks (PreToolUse, PostToolUse, ...) never receive that variable at all — only the top-level
+// `claude` process does — so requiring it made ClaudeHost() always return HostCLI/HostOther from a hook,
+// never HostVSCode, regardless of which editor the extension actually runs in. The fork side effect this
+// accepts: a user who disables Self-Healing in real VS Code only (never ticking it in a fork) stays off by
+// default in the fork too, since the fork never writes ~/.checkmarx/cx-onboarding-ide.properties itself.
 const (
 	claudeEntrypointEnv    = "CLAUDE_CODE_ENTRYPOINT"
-	claudeExecPathEnv      = "CLAUDE_CODE_EXECPATH"
 	claudeVSCodeEntrypoint = "claude-vscode"
 )
-
-// claudeVSCodeExtensionDirs are the extension folders of VS Code itself (stable and Insiders), where the
-// Claude Code extension's native binary lives. VS Code forks (Cursor, Windsurf, ...) use their own folder
-// and report the same entrypoint, so the path is what keeps them from counting as VS Code.
-var claudeVSCodeExtensionDirs = []string{
-	"/.vscode/extensions/anthropic.claude-code-",
-	"/.vscode-insiders/extensions/anthropic.claude-code-",
-}
 
 // ClaudeHost reports where this Claude Code hook runs, from the environment Claude Code sets:
 //   - CLAUDE_CODE_ENTRYPOINT unset: HostUnknown (terminal behaviour applies).
 //   - any entrypoint other than "claude-vscode" (cli, sdk-*, claude-desktop, mcp, ...): HostCLI.
-//   - "claude-vscode" with CLAUDE_CODE_EXECPATH inside VS Code's own extensions folder: HostVSCode.
-//   - "claude-vscode" with any other path (a VS Code fork, a custom --extensions-dir): HostOther, never VS Code.
+//   - "claude-vscode": HostVSCode.
 func ClaudeHost() string {
 	entrypoint := strings.ToLower(strings.TrimSpace(os.Getenv(claudeEntrypointEnv)))
 	if entrypoint == "" {
@@ -109,13 +106,7 @@ func ClaudeHost() string {
 	if entrypoint != claudeVSCodeEntrypoint {
 		return HostCLI
 	}
-	execPath := strings.ToLower(strings.ReplaceAll(os.Getenv(claudeExecPathEnv), `\`, "/"))
-	for _, dir := range claudeVSCodeExtensionDirs {
-		if strings.Contains(execPath, dir) {
-			return HostVSCode
-		}
-	}
-	return HostOther
+	return HostVSCode
 }
 
 // ClaudeInVSCode reports whether this Claude Code hook runs inside VS Code.
