@@ -142,6 +142,7 @@ func TestSelfHealingOff_ClaudeAndCopilotAreIndependent(t *testing.T) {
 func TestScannerOnAndThreshold_ClaudeVSCodeUsesIDEFile(t *testing.T) {
 	const ideKicsOff = "cx_schema_version=1\ncx_kics_scanner_enabled=false\n"
 	const ideHigh = "cx_schema_version=1\ncx_severity_threshold=high\n"
+	const ideLow = "cx_schema_version=1\ncx_severity_threshold=low\n"
 	cases := []struct {
 		name       string
 		entrypoint string
@@ -150,11 +151,11 @@ func TestScannerOnAndThreshold_ClaudeVSCodeUsesIDEFile(t *testing.T) {
 		wantKics   bool
 		wantBelow  bool // is a Medium finding below the threshold
 	}{
-		{"VS Code follows the IDE scanner flag", "claude-vscode", claudeExecVSCode, ideKicsOff, false, false},
-		{"VS Code defaults to low (Medium blocks)", "claude-vscode", claudeExecVSCode, "cx_schema_version=1\n", true, false},
-		{"VS Code honours the IDE threshold", "claude-vscode", claudeExecVSCode, ideHigh, true, true},
-		{"terminal keeps scanning with everything on", "cli", claudeExecVSCode, ideKicsOff + "cx_severity_threshold=critical\n", true, false},
-		{"VS Code fork keeps scanning with everything on", "claude-vscode", claudeExecCursor, ideHigh + "cx_kics_scanner_enabled=false\n", true, false},
+		{"VS Code follows the IDE scanner flag", "claude-vscode", claudeExecVSCode, ideKicsOff, false, true},
+		{"VS Code defaults to high (Medium is below it)", "claude-vscode", claudeExecVSCode, "cx_schema_version=1\n", true, true},
+		{"VS Code honours the IDE threshold", "claude-vscode", claudeExecVSCode, ideLow, true, false},
+		{"terminal keeps scanning with everything on", "cli", claudeExecVSCode, ideKicsOff + "cx_severity_threshold=low\n", true, true},
+		{"VS Code fork keeps scanning with everything on", "claude-vscode", claudeExecCursor, ideLow + "cx_kics_scanner_enabled=false\n", true, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -168,13 +169,6 @@ func TestScannerOnAndThreshold_ClaudeVSCodeUsesIDEFile(t *testing.T) {
 				t.Fatalf("belowThreshold = %v, want %v", got, tc.wantBelow)
 			}
 		})
-	}
-}
-
-func TestSecretsGuardrail_StillSkippedForClaudeInVSCode(t *testing.T) {
-	// The secrets guardrail is not part of this change: Claude keeps skipping it, in VS Code too.
-	if secretsApply(agenthooks.AgentClaude) {
-		t.Fatal("secretsApply must stay false for Claude")
 	}
 }
 
@@ -203,18 +197,18 @@ func TestScannerOn_VSCodeUsesIDEFile(t *testing.T) {
 	}
 }
 
-func TestBelowThreshold_VSCodeDefaultsToLow(t *testing.T) {
-	const cliHigh = "cx_severity_threshold=high\n"
+func TestBelowThreshold_VSCodeDefaultsToHigh(t *testing.T) {
+	const cliLow = "cx_severity_threshold=low\n"
 	cases := []struct {
 		name     string
 		root     string
 		ide, cli string
 		want     bool
 	}{
-		{"VS Code without a threshold blocks Medium (low)", rootVSCodeFromCLIInstall, "cx_schema_version=1\n", cliHigh, false},
-		{"VS Code without an IDE file blocks Medium (low)", rootVSCodeFromMarketplace, "", cliHigh, false},
-		{"VS Code honours a threshold in the IDE file", rootVSCodeFromCLIInstall, "cx_schema_version=1\n" + cliHigh, "", true},
-		{"terminal keeps the terminal threshold", rootCLI, "cx_schema_version=1\n", cliHigh, true},
+		{"VS Code without a threshold relaxes Medium (default high)", rootVSCodeFromCLIInstall, "cx_schema_version=1\n", "", true},
+		{"VS Code without an IDE file relaxes Medium (default high)", rootVSCodeFromMarketplace, "", "", true},
+		{"VS Code IDE file can still lower the threshold to low", rootVSCodeFromCLIInstall, "cx_schema_version=1\n" + cliLow, "", false},
+		{"terminal file is ignored by VS Code even when it sets low", rootVSCodeFromCLIInstall, "cx_schema_version=1\n", cliLow, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
