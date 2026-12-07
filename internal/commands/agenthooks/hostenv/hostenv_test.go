@@ -18,6 +18,81 @@ func useHost(t *testing.T, pluginRoot, integrationID string) {
 	t.Setenv("PLUGIN_ROOT", pluginRoot)
 	t.Setenv("GITHUB_COPILOT_INTEGRATION_ID", integrationID)
 	t.Setenv(pluginHostEnv, "")
+	useClaudeHost(t, "", "")
+}
+
+// useClaudeHost sets the environment Claude Code gives its hooks; empty values mean "not set".
+func useClaudeHost(t *testing.T, entrypoint, execPath string) {
+	t.Helper()
+	t.Setenv(claudeEntrypointEnv, entrypoint)
+	t.Setenv(claudeExecPathEnv, execPath)
+}
+
+// CLAUDE_CODE_EXECPATH values as the Claude Code VS Code extension reports them (read from a live session).
+const (
+	execVSCode          = `C:\Users\u\.vscode\extensions\anthropic.claude-code-2.1.332-win32-x64\resources\native-binary\claude.exe`
+	execVSCodeInsiders  = "/home/u/.vscode-insiders/extensions/anthropic.claude-code-2.1.332-linux-x64/resources/native-binary/claude"
+	execVSCodeMac       = "/Users/u/.vscode/extensions/anthropic.claude-code-2.1.332-darwin-arm64/resources/native-binary/claude"
+	execCursor          = `C:\Users\u\.cursor\extensions\anthropic.claude-code-2.1.332-win32-x64\resources\native-binary\claude.exe`
+	execWindsurf        = "/home/u/.windsurf/extensions/anthropic.claude-code-2.1.332-linux-x64/resources/native-binary/claude"
+	execCustomExtDir    = "/opt/ext/anthropic.claude-code-2.1.332-linux-x64/resources/native-binary/claude"
+	execAnotherExtOfVSC = `C:\Users\u\.vscode\extensions\someone.other-1.0.0\claude.exe`
+)
+
+func TestClaudeHost(t *testing.T) {
+	cases := []struct {
+		name, entrypoint, execPath, want string
+	}{
+		{"VS Code extension (Windows)", "claude-vscode", execVSCode, HostVSCode},
+		{"VS Code Insiders extension (Linux)", "claude-vscode", execVSCodeInsiders, HostVSCode},
+		{"VS Code extension (macOS)", "claude-vscode", execVSCodeMac, HostVSCode},
+		{"entrypoint is trimmed and case-insensitive", " Claude-VSCode ", execVSCode, HostVSCode},
+		{"Cursor is not VS Code", "claude-vscode", execCursor, HostOther},
+		{"Windsurf is not VS Code", "claude-vscode", execWindsurf, HostOther},
+		{"custom extensions folder is not VS Code", "claude-vscode", execCustomExtDir, HostOther},
+		{"another extension in VS Code's folder is not Claude Code", "claude-vscode", execAnotherExtOfVSC, HostOther},
+		{"no exec path", "claude-vscode", "", HostOther},
+		{"terminal CLI", "cli", execVSCode, HostCLI},
+		{"terminal CLI without a path", "cli", "", HostCLI},
+		{"SDK entrypoint", "sdk-ts", execVSCode, HostCLI},
+		{"desktop entrypoint", "claude-desktop", "", HostCLI},
+		{"entrypoint not set", "", execVSCode, HostUnknown},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			useClaudeHost(t, tc.entrypoint, tc.execPath)
+			if got := ClaudeHost(); got != tc.want {
+				t.Fatalf("ClaudeHost() = %q, want %q", got, tc.want)
+			}
+			if got, want := ClaudeInVSCode(), tc.want == HostVSCode; got != want {
+				t.Fatalf("ClaudeInVSCode() = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func TestInVSCodeFor(t *testing.T) {
+	cases := []struct {
+		name, agent, pluginRoot, entrypoint, execPath string
+		want                                          bool
+	}{
+		{"Copilot in VS Code", "Copilot", rootVSCodeFromMarketplace, "", "", true},
+		{"Copilot in the terminal", "Copilot", rootCLI, "", "", false},
+		{"Copilot ignores the Claude environment", "Copilot", rootCLI, "claude-vscode", execVSCode, false},
+		{"Claude in VS Code", "Claude", "", "claude-vscode", execVSCode, true},
+		{"Claude ignores Copilot's PLUGIN_ROOT", "Claude", rootVSCodeFromMarketplace, "cli", "", false},
+		{"Claude in a fork", "Claude", "", "claude-vscode", execCursor, false},
+		{"other agents are never in VS Code", "Cursor", rootVSCodeFromMarketplace, "claude-vscode", execVSCode, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			useHost(t, tc.pluginRoot, "")
+			useClaudeHost(t, tc.entrypoint, tc.execPath)
+			if got := InVSCodeFor(tc.agent); got != tc.want {
+				t.Fatalf("InVSCodeFor(%q) = %v, want %v", tc.agent, got, tc.want)
+			}
+		})
+	}
 }
 
 func TestPluginHost(t *testing.T) {
@@ -84,12 +159,35 @@ func TestTelemetryAgent(t *testing.T) {
 		{"VS Code marketplace install", "Copilot", rootVSCodeFromMarketplace, "Copilot-VSCode"},
 		{"VS Code fork stays -cli", "Copilot", `C:\Users\u\AppData\Roaming\Windsurf\agentPlugins\x\1a`, "Copilot-cli"},
 		{"no host signal stays -cli", "Copilot", "", "Copilot-cli"},
-		{"other agents unchanged in VS Code", "Claude", rootVSCodeFromCLIInstall, "Claude-cli"},
+		{"Claude is not decided by Copilot's PLUGIN_ROOT", "Claude", rootVSCodeFromCLIInstall, "Claude-cli"},
 		{"other agents unchanged", "Cursor", "", "Cursor-cli"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			useHost(t, tc.root, "")
+			if got := TelemetryAgent(tc.agent); got != tc.want {
+				t.Fatalf("TelemetryAgent(%q) = %q, want %q", tc.agent, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestTelemetryAgentClaude(t *testing.T) {
+	cases := []struct {
+		name, agent, entrypoint, execPath, want string
+	}{
+		{"Claude in VS Code", "Claude", "claude-vscode", execVSCode, "Claude-VSCode"},
+		{"Claude in VS Code Insiders", "Claude", "claude-vscode", execVSCodeInsiders, "Claude-VSCode"},
+		{"Claude in the terminal", "Claude", "cli", execVSCode, "Claude-cli"},
+		{"Claude in Cursor stays -cli", "Claude", "claude-vscode", execCursor, "Claude-cli"},
+		{"Claude with no host signal stays -cli", "Claude", "", "", "Claude-cli"},
+		{"Copilot unaffected by the Claude environment", "Copilot", "claude-vscode", execVSCode, "Copilot-cli"},
+		{"other agents unaffected by the Claude environment", "Cursor", "claude-vscode", execVSCode, "Cursor-cli"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			useHost(t, "", "")
+			useClaudeHost(t, tc.entrypoint, tc.execPath)
 			if got := TelemetryAgent(tc.agent); got != tc.want {
 				t.Fatalf("TelemetryAgent(%q) = %q, want %q", tc.agent, got, tc.want)
 			}
