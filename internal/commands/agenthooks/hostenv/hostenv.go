@@ -1,5 +1,5 @@
-// Package hostenv tells where a GitHub Copilot or Claude Code hook runs — the terminal CLI or the agent
-// inside VS Code — and derives the telemetry agent label from it. Shared by the cx hook handlers and the
+// Package hostenv tells where a GitHub Copilot or Claude Code hook runs — the terminal CLI, the agent
+// inside VS Code, or (Claude Code only) a JetBrains IDE — and derives the telemetry agent label from it. Shared by the cx hook handlers and the
 // guardrail packages so they cannot drift apart. Mirrors the cx-devassist plugins'
 // _in_vscode / cx_in_vscode.
 package hostenv
@@ -14,7 +14,9 @@ const (
 	HostUnknown = ""
 	HostCLI     = "cli"
 	HostVSCode  = "vscode"
-	HostOther   = "other" // a VS Code fork (Cursor, Windsurf, Kiro, Devin, ...): never treated as VS Code
+	// HostJetBrains is Claude Code running inside a JetBrains IDE: its AI chat or its integrated terminal.
+	HostJetBrains = "jetbrains"
+	HostOther     = "other" // a VS Code fork (Cursor, Windsurf, Kiro, Devin, ...): never treated as VS Code
 )
 
 // copilotAgent is the agent name the hook handlers use for GitHub Copilot (see cx.agentToString).
@@ -96,9 +98,41 @@ var claudeVSCodeExtensionDirs = []string{
 	"/.vscode-insiders/extensions/anthropic.claude-code-",
 }
 
-// ClaudeHost reports where this Claude Code hook runs, from the environment Claude Code sets:
+// What a JetBrains IDE puts in the environment of Claude Code (observed live), besides the entrypoint:
+//   - AI chat (Claude Agent over ACP): IJ_MCP_LAUNCH_ORIGIN=air-chat with an sdk-* entrypoint.
+//   - integrated terminal running `claude`: TERMINAL_EMULATOR=JetBrains-JediTerm with the cli entrypoint.
+//
+// CLAUDE_CODE_ENTRYPOINT alone never decides: sdk-* is shared by every SDK host and cli by every terminal.
+// A VS Code terminal started from a JetBrains terminal inherits TERMINAL_EMULATOR, so TERM_PROGRAM=vscode
+// vetoes the terminal rule. When a signal is missing the hook is not in JetBrains and behaves as before.
+const (
+	jetBrainsChatOriginEnv  = "IJ_MCP_LAUNCH_ORIGIN"
+	jetBrainsChatOrigin     = "air-chat"
+	jetBrainsTerminalEnv    = "TERMINAL_EMULATOR"
+	jetBrainsTerminalMarker = "jetbrains"
+	termProgramEnv          = "TERM_PROGRAM"
+	termProgramVSCode       = "vscode"
+	claudeCLIEntrypoint     = "cli"
+	claudeSDKEntrypoint     = "sdk"
+)
+
+// claudeInJetBrains reports whether a hook with this (lower-cased, trimmed) entrypoint runs in a JetBrains IDE.
+func claudeInJetBrains(entrypoint string) bool {
+	origin := strings.ToLower(strings.TrimSpace(os.Getenv(jetBrainsChatOriginEnv)))
+	if origin == jetBrainsChatOrigin && strings.HasPrefix(entrypoint, claudeSDKEntrypoint) {
+		return true
+	}
+	emulator := strings.ToLower(os.Getenv(jetBrainsTerminalEnv))
+	termProgram := strings.ToLower(strings.TrimSpace(os.Getenv(termProgramEnv)))
+	return entrypoint == claudeCLIEntrypoint && strings.Contains(emulator, jetBrainsTerminalMarker) &&
+		termProgram != termProgramVSCode
+}
+
+// ClaudeHost reports where this Claude Code hook runs, from the environment Claude Code and the IDE set:
 //   - CLAUDE_CODE_ENTRYPOINT unset: HostUnknown (terminal behaviour applies).
-//   - any entrypoint other than "claude-vscode" (cli, sdk-*, claude-desktop, mcp, ...): HostCLI.
+//   - a JetBrains IDE's AI chat or integrated terminal (see claudeInJetBrains): HostJetBrains.
+//   - any other entrypoint than "claude-vscode" (cli, sdk-*, claude-desktop, mcp, ...): HostCLI, which includes
+//     the standalone `claude` CLI: it keeps its existing behaviour.
 //   - "claude-vscode" with CLAUDE_CODE_EXECPATH inside VS Code's own extensions folder: HostVSCode.
 //   - "claude-vscode" with any other path (a VS Code fork, a custom --extensions-dir): HostOther, never VS Code.
 func ClaudeHost() string {
@@ -107,6 +141,9 @@ func ClaudeHost() string {
 		return HostUnknown
 	}
 	if entrypoint != claudeVSCodeEntrypoint {
+		if claudeInJetBrains(entrypoint) {
+			return HostJetBrains
+		}
 		return HostCLI
 	}
 	execPath := strings.ToLower(strings.ReplaceAll(os.Getenv(claudeExecPathEnv), `\`, "/"))
@@ -135,10 +172,42 @@ func InVSCodeFor(agent string) bool {
 	return false
 }
 
+// ClaudeInJetBrains reports whether this Claude Code hook runs inside a JetBrains IDE (AI chat or terminal).
+func ClaudeInJetBrains() bool {
+	return ClaudeHost() == HostJetBrains
+}
+
+// IDEHostFor is the IDE whose onboarding file decides Self-Healing for a hook of the given agent name:
+// HostVSCode for GitHub Copilot or Claude Code inside VS Code, HostJetBrains for Claude Code inside a
+// JetBrains IDE, and "" for everything else (a terminal CLI, a VS Code fork, every other agent), which never
+// read an IDE file and keep their existing behaviour.
+func IDEHostFor(agent string) string {
+	switch agent {
+	case copilotAgent:
+		if InVSCode() {
+			return HostVSCode
+		}
+	case claudeAgent:
+		switch ClaudeHost() {
+		case HostVSCode:
+			return HostVSCode
+		case HostJetBrains:
+			return HostJetBrains
+		}
+	}
+	return ""
+}
+
+// agentClaudeJetBrains is the telemetry agent label for Claude Code inside a JetBrains IDE.
+const agentClaudeJetBrains = "Claude-JetBrains"
+
 // TelemetryAgent is the telemetry `agent` value for an event from the given agent name: GitHub Copilot
-// inside VS Code is "Copilot-VSCode", Claude Code inside VS Code is "Claude-VSCode"; everything else keeps
-// "<agent>-cli".
+// inside VS Code is "Copilot-VSCode", Claude Code inside VS Code is "Claude-VSCode", Claude Code inside a
+// JetBrains IDE is "Claude-JetBrains"; everything else keeps "<agent>-cli".
 func TelemetryAgent(agent string) string {
+	if agent == claudeAgent && ClaudeInJetBrains() {
+		return agentClaudeJetBrains
+	}
 	if !InVSCodeFor(agent) {
 		return agent + "-cli"
 	}
