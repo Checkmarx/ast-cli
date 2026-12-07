@@ -333,36 +333,50 @@ func secretsApply(agent agenthooks.AgentID) bool {
 // scannerOn is scannerconfig.Enabled, limited to the agents the switches apply to. GitHub Copilot inside
 // VS Code takes the switches from the VS Code extension's IDE file instead, while that file is valid.
 func scannerOn(agent agenthooks.AgentID, s scannerconfig.Scanner) bool {
+	if inVSCode(agent) {
+		return scannerconfig.IDEEnabled(s)
+	}
 	if !switchesApply(agent) {
 		return true
-	}
-	if agent == agenthooks.AgentCopilotCLI && hostenv.InVSCode() {
-		return scannerconfig.IDEEnabled(s)
 	}
 	return scannerconfig.Enabled(s)
 }
 
-// selfHealingOff reports whether this GitHub Copilot hook runs inside VS Code with the VS Code extension's
-// "Checkmarx Self-Healing" setting unticked (a valid IDE file saying cx_self_healing_enabled=false). The
-// file-write scans then stand down without telemetry; shell commands and prompts are handled as before.
-// The plugin's own hook scripts already stop before running cx in that case; this covers hooks that
-// call cx directly. A missing or invalid IDE file means on, and the terminal Copilot CLI never reads it.
+// inVSCode reports whether this hook runs inside VS Code for the agents that have a VS Code mode: GitHub
+// Copilot (decided from PLUGIN_ROOT) and Claude Code (decided from the Claude Code environment). Every
+// other agent, and both agents in a terminal or a VS Code fork, are false and keep their existing behaviour.
+func inVSCode(agent agenthooks.AgentID) bool {
+	switch agent {
+	case agenthooks.AgentCopilotCLI:
+		return hostenv.InVSCode()
+	case agenthooks.AgentClaude:
+		return hostenv.ClaudeInVSCode()
+	}
+	return false
+}
+
+// selfHealingOff reports whether this GitHub Copilot or Claude Code hook runs inside VS Code with Checkmarx
+// Self-Healing off. It is off by default: only a valid IDE file that turns cx_self_healing_enabled on (the
+// VS Code extension's "Enable Self-Healing" setting) keeps the scans running. The file-write scans stand
+// down without telemetry; shell commands, MCP calls and prompts are handled as before. The plugins' own
+// hook scripts already stop before running cx in that case; this covers hooks that call cx directly. The
+// terminal CLIs never read the file.
 func selfHealingOff(agent agenthooks.AgentID, hook string) bool {
-	if agent != agenthooks.AgentCopilotCLI || !hostenv.InVSCode() || scannerconfig.SelfHealingEnabled() {
+	if !inVSCode(agent) || scannerconfig.SelfHealingEnabled() {
 		return false
 	}
-	logger.PrintfIfVerbose("hooks: copilot-cli %s allowed without scanning host=vscode skip_reason=self_healing_disabled", hook)
+	logger.PrintfIfVerbose("hooks: %s %s allowed without scanning host=vscode skip_reason=self_healing_disabled", strings.ToLower(agentToString(agent)), hook)
 	return true
 }
 
 // belowThreshold is scannerconfig.BelowThreshold, limited to the agents the switches apply to. GitHub
-// Copilot inside VS Code has no threshold setting, so it uses the IDE file's threshold, low when unset.
+// Copilot and Claude Code inside VS Code use the IDE file's threshold, low when unset.
 func belowThreshold(agent agenthooks.AgentID, severity string) bool {
+	if inVSCode(agent) {
+		return scannerconfig.IDEBelowThreshold(severity)
+	}
 	if !switchesApply(agent) {
 		return false
-	}
-	if agent == agenthooks.AgentCopilotCLI && hostenv.InVSCode() {
-		return scannerconfig.IDEBelowThreshold(severity)
 	}
 	return scannerconfig.BelowThreshold(severity)
 }

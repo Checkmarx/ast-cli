@@ -55,6 +55,9 @@ func (r *recordingTelemetry) SendAIDataToLog(data *wrappers.DataForAITelemetry) 
 
 func resetHookGlobals(t *testing.T) {
 	t.Helper()
+	// Claude Code's own environment must not leak into the tests (they may run inside a Claude Code session).
+	t.Setenv("CLAUDE_CODE_ENTRYPOINT", "")
+	t.Setenv("CLAUDE_CODE_EXECPATH", "")
 	prevSCA, prevKICS, prevSecrets, prevTel := scaScanner, kicsScanner, secretsScanner, telemetryWrapper
 	t.Cleanup(func() {
 		scaScanner = prevSCA

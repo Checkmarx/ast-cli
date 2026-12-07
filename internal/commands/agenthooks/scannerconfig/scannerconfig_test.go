@@ -152,7 +152,7 @@ func TestSelfHealingIn(t *testing.T) {
 		body string
 		want bool
 	}{
-		{"key missing is on", "cx_schema_version=1\n", true},
+		{"key missing is off", "cx_schema_version=1\n", false},
 		{"explicit true is on", "cx_self_healing_enabled=true\n", true},
 		{"garbage is on", "cx_self_healing_enabled=flase\n", true},
 		{"empty value is on", "cx_self_healing_enabled=\n", true},
@@ -161,10 +161,10 @@ func TestSelfHealingIn(t *testing.T) {
 		{"caps / spaces / CRLF / BOM, off", "\xef\xbb\xbfcx_schema_version= 1 \r\ncx_self_healing_enabled= Disabled \r\n", false},
 		{"0 / no / off are off", "cx_self_healing_enabled=0\ncx_self_healing_enabled=no\ncx_self_healing_enabled=off\n", false},
 		{"last occurrence wins", "cx_self_healing_enabled=false\ncx_self_healing_enabled=true\n", true},
-		{"commented key ignored", "# cx_self_healing_enabled=false\n", true},
-		{"unknown schema is on", "cx_schema_version=2\ncx_self_healing_enabled=false\n", true},
-		{"blank schema is on", "cx_schema_version=\ncx_self_healing_enabled=false\n", true},
-		{"oversized is on", strings.Repeat("# pad\n", 5000) + "cx_self_healing_enabled=false\n", true},
+		{"commented key ignored, so off", "# cx_self_healing_enabled=true\n", false},
+		{"unknown schema is off", "cx_schema_version=2\ncx_self_healing_enabled=true\n", false},
+		{"blank schema is off", "cx_schema_version=\ncx_self_healing_enabled=true\n", false},
+		{"oversized is off", strings.Repeat("# pad\n", 5000) + "cx_self_healing_enabled=true\n", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -173,11 +173,11 @@ func TestSelfHealingIn(t *testing.T) {
 			}
 		})
 	}
-	if !selfHealingIn(filepath.Join(t.TempDir(), "missing")) || !selfHealingIn("") {
-		t.Error("missing file / path must mean on")
+	if selfHealingIn(filepath.Join(t.TempDir(), "missing")) || selfHealingIn("") {
+		t.Error("missing file / path must mean off")
 	}
-	if !selfHealingIn(t.TempDir()) {
-		t.Error("unreadable (directory) must mean on")
+	if selfHealingIn(t.TempDir()) {
+		t.Error("unreadable (directory) must mean off")
 	}
 }
 
@@ -219,12 +219,12 @@ func TestIDEPathUsesHome(t *testing.T) {
 	if got := IDEPath(); got != filepath.Join(dir, ".checkmarx", "cx-onboarding-ide.properties") {
 		t.Errorf("unexpected path %q", got)
 	}
-	if !SelfHealingEnabled() || !IDEEnabled(ASCA) {
-		t.Error("no files under home must mean on")
+	if SelfHealingEnabled() || !IDEEnabled(ASCA) {
+		t.Error("no files under home must mean Self-Healing off and scanners on")
 	}
 	_ = os.MkdirAll(filepath.Join(dir, ".checkmarx"), 0o755)
-	_ = os.WriteFile(IDEPath(), []byte("cx_self_healing_enabled=false\ncx_kics_scanner_enabled=false\n"), 0o600)
-	if SelfHealingEnabled() || IDEEnabled(KICS) || !IDEEnabled(ASCA) {
+	_ = os.WriteFile(IDEPath(), []byte("cx_self_healing_enabled=true\ncx_kics_scanner_enabled=false\n"), 0o600)
+	if !SelfHealingEnabled() || IDEEnabled(KICS) || !IDEEnabled(ASCA) {
 		t.Error("SelfHealingEnabled / IDEEnabled should read the IDE file under the user's home")
 	}
 	if !Enabled(KICS) {
