@@ -18,6 +18,60 @@ func useHost(t *testing.T, pluginRoot, integrationID string) {
 	t.Setenv("PLUGIN_ROOT", pluginRoot)
 	t.Setenv("GITHUB_COPILOT_INTEGRATION_ID", integrationID)
 	t.Setenv(pluginHostEnv, "")
+	useClaudeHost(t, "")
+}
+
+// useClaudeHost sets the environment Claude Code gives its hooks; an empty entrypoint means "not set".
+func useClaudeHost(t *testing.T, entrypoint string) {
+	t.Helper()
+	t.Setenv(claudeEntrypointEnv, entrypoint)
+}
+
+func TestClaudeHost(t *testing.T) {
+	cases := []struct {
+		name, entrypoint, want string
+	}{
+		{"VS Code extension", "claude-vscode", HostVSCode},
+		{"entrypoint is trimmed and case-insensitive", " Claude-VSCode ", HostVSCode},
+		{"terminal CLI", "cli", HostCLI},
+		{"SDK entrypoint", "sdk-ts", HostCLI},
+		{"desktop entrypoint", "claude-desktop", HostCLI},
+		{"entrypoint not set", "", HostUnknown},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			useClaudeHost(t, tc.entrypoint)
+			if got := ClaudeHost(); got != tc.want {
+				t.Fatalf("ClaudeHost() = %q, want %q", got, tc.want)
+			}
+			if got, want := ClaudeInVSCode(), tc.want == HostVSCode; got != want {
+				t.Fatalf("ClaudeInVSCode() = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func TestInVSCodeFor(t *testing.T) {
+	cases := []struct {
+		name, agent, pluginRoot, entrypoint string
+		want                                bool
+	}{
+		{"Copilot in VS Code", "Copilot", rootVSCodeFromMarketplace, "", true},
+		{"Copilot in the terminal", "Copilot", rootCLI, "", false},
+		{"Copilot ignores the Claude environment", "Copilot", rootCLI, "claude-vscode", false},
+		{"Claude in VS Code", "Claude", "", "claude-vscode", true},
+		{"Claude ignores Copilot's PLUGIN_ROOT", "Claude", rootVSCodeFromMarketplace, "cli", false},
+		{"other agents are never in VS Code", "Cursor", rootVSCodeFromMarketplace, "claude-vscode", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			useHost(t, tc.pluginRoot, "")
+			useClaudeHost(t, tc.entrypoint)
+			if got := InVSCodeFor(tc.agent); got != tc.want {
+				t.Fatalf("InVSCodeFor(%q) = %v, want %v", tc.agent, got, tc.want)
+			}
+		})
+	}
 }
 
 func TestPluginHost(t *testing.T) {
@@ -84,12 +138,33 @@ func TestTelemetryAgent(t *testing.T) {
 		{"VS Code marketplace install", "Copilot", rootVSCodeFromMarketplace, "Copilot-VSCode"},
 		{"VS Code fork stays -cli", "Copilot", `C:\Users\u\AppData\Roaming\Windsurf\agentPlugins\x\1a`, "Copilot-cli"},
 		{"no host signal stays -cli", "Copilot", "", "Copilot-cli"},
-		{"other agents unchanged in VS Code", "Claude", rootVSCodeFromCLIInstall, "Claude-cli"},
+		{"Claude is not decided by Copilot's PLUGIN_ROOT", "Claude", rootVSCodeFromCLIInstall, "Claude-cli"},
 		{"other agents unchanged", "Cursor", "", "Cursor-cli"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			useHost(t, tc.root, "")
+			if got := TelemetryAgent(tc.agent); got != tc.want {
+				t.Fatalf("TelemetryAgent(%q) = %q, want %q", tc.agent, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestTelemetryAgentClaude(t *testing.T) {
+	cases := []struct {
+		name, agent, entrypoint, want string
+	}{
+		{"Claude in VS Code", "Claude", "claude-vscode", "Claude-VSCode"},
+		{"Claude in the terminal", "Claude", "cli", "Claude-cli"},
+		{"Claude with no host signal stays -cli", "Claude", "", "Claude-cli"},
+		{"Copilot unaffected by the Claude environment", "Copilot", "claude-vscode", "Copilot-cli"},
+		{"other agents unaffected by the Claude environment", "Cursor", "claude-vscode", "Cursor-cli"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			useHost(t, "", "")
+			useClaudeHost(t, tc.entrypoint)
 			if got := TelemetryAgent(tc.agent); got != tc.want {
 				t.Fatalf("TelemetryAgent(%q) = %q, want %q", tc.agent, got, tc.want)
 			}

@@ -140,8 +140,8 @@ func cxBeforeFileEdit(ev agenthooks.FileEditEvent) agenthooks.FileEditVerdict {
 	// Each engine below is skipped (not just its verdict ignored) when the developer switched it off in
 	// ~/.checkmarx/cx-onboarding.properties; an unreadable config leaves every engine on.
 	// cx_severity_threshold (same file): a deny whose highest severity is below the threshold is let
-	// through for ASCA, KICS, SCA and secrets. Malicious packages and an unknown severity
-	// are never relaxed. A blank or invalid threshold means low (nothing filtered).
+	// through for ASCA, KICS, SCA and secrets. Malicious packages and an empty or unexpected severity
+	// are never relaxed; an unrated (None/Unknown) severity is always let through, low threshold included. A blank or invalid threshold means low (nothing filtered).
 	if scannerOn(ev.Agent, scannerconfig.ASCA) {
 		if blocked, reason, context, severity := asca.ScanFileEdit(&ev, telemetryWrapper, agent); blocked && !belowThreshold(ev.Agent, severity) {
 			sessiontally.Add(ev.SessionID, engineAsca, 1, 1)
@@ -311,20 +311,20 @@ func logRemediationTelemetry(agent, engine, severity, sessionID string) {
 }
 
 // switchesApply reports whether the ~/.checkmarx/cx-onboarding.properties scanner switches and severity
-// threshold are honoured for this agent. Claude, Cursor, Gemini and Codex are excluded for now: they keep
+// threshold are honoured for this agent. Cursor, Gemini and Codex are excluded for now: they keep
 // scanning with ASCA / KICS / SCA and blocking at any severity even when the shared file exists on the
-// machine. Every other agent (GitHub Copilot, Droid, Windsurf, ...) honours it. Add an agent to
+// machine. Every other agent (Claude, GitHub Copilot, Droid, Windsurf, ...) honours it. Add an agent to
 // the case list below to hold it back, or remove one to roll the feature out to it.
 func switchesApply(agent agenthooks.AgentID) bool {
 	switch agent {
-	case agenthooks.AgentClaude, agenthooks.AgentCursor, agenthooks.AgentGemini, agenthooks.AgentCodex:
+	case agenthooks.AgentCursor, agenthooks.AgentGemini, agenthooks.AgentCodex:
 		return false
 	}
 	return true
 }
 
-// secretsApply reports whether the secret-detection guardrail runs for this agent. Claude, Cursor, Gemini
-// and Codex skip it entirely and keep the ASCA / KICS / SCA guardrails; every other agent runs it. It
+// secretsApply reports whether the secret-detection guardrail runs for this agent. Cursor, Gemini and
+// Codex skip it entirely and keep the ASCA / KICS / SCA guardrails; every other agent runs it. It
 // shares switchesApply's agent list so the two cannot drift apart.
 func secretsApply(agent agenthooks.AgentID) bool {
 	return switchesApply(agent)
@@ -333,38 +333,64 @@ func secretsApply(agent agenthooks.AgentID) bool {
 // scannerOn is scannerconfig.Enabled, limited to the agents the switches apply to. GitHub Copilot inside
 // VS Code takes the switches from the VS Code extension's IDE file instead, while that file is valid.
 func scannerOn(agent agenthooks.AgentID, s scannerconfig.Scanner) bool {
+	if inVSCode(agent) {
+		return scannerconfig.IDEEnabled(s)
+	}
 	if !switchesApply(agent) {
 		return true
-	}
-	if agent == agenthooks.AgentCopilotCLI && hostenv.InVSCode() {
-		return scannerconfig.IDEEnabled(s)
 	}
 	return scannerconfig.Enabled(s)
 }
 
-// selfHealingOff reports whether this GitHub Copilot hook runs inside VS Code with the VS Code extension's
-// "Checkmarx Self-Healing" setting unticked (a valid IDE file saying cx_self_healing_enabled=false). The
-// file-write scans then stand down without telemetry; shell commands and prompts are handled as before.
-// The plugin's own hook scripts already stop before running cx in that case; this covers hooks that
-// call cx directly. A missing or invalid IDE file means on, and the terminal Copilot CLI never reads it.
+// inVSCode reports whether this hook runs inside VS Code for the agents that have a VS Code mode: GitHub
+// Copilot (decided from PLUGIN_ROOT) and Claude Code (decided from the Claude Code environment). Every
+// other agent, and both agents in a terminal or a VS Code fork, are false and keep their existing behaviour.
+func inVSCode(agent agenthooks.AgentID) bool {
+	switch agent {
+	case agenthooks.AgentCopilotCLI:
+		return hostenv.InVSCode()
+	case agenthooks.AgentClaude:
+		return hostenv.ClaudeInVSCode()
+	}
+	return false
+}
+
+// selfHealingOff reports whether this GitHub Copilot or Claude Code hook runs inside VS Code with Checkmarx
+// Self-Healing off. It is off by default: only a valid IDE file that turns cx_self_healing_enabled on (the
+// VS Code extension's "Enable Self-Healing" setting) keeps the scans running. The file-write scans stand
+// down without telemetry; shell commands, MCP calls and prompts are handled as before. The plugins' own
+// hook scripts already stop before running cx in that case; this covers hooks that call cx directly. The
+// terminal CLIs never read the file.
 func selfHealingOff(agent agenthooks.AgentID, hook string) bool {
-	if agent != agenthooks.AgentCopilotCLI || !hostenv.InVSCode() || scannerconfig.SelfHealingEnabled() {
+	if !inVSCode(agent) || scannerconfig.SelfHealingEnabled() {
 		return false
 	}
-	logger.PrintfIfVerbose("hooks: copilot-cli %s allowed without scanning host=vscode skip_reason=self_healing_disabled", hook)
+	logger.PrintfIfVerbose("hooks: %s %s allowed without scanning host=vscode skip_reason=self_healing_disabled", strings.ToLower(agentToString(agent)), hook)
 	return true
 }
 
+// defaultThresholdRank is the severity rank cx_severity_threshold falls back to when it is blank,
+// missing or invalid. Every agent switchesApply covers (Claude, Copilot, Droid, Windsurf) defaults to
+// high, so only high/critical findings still block until the developer configures a lower threshold.
+func defaultThresholdRank(agent agenthooks.AgentID) int {
+	if !switchesApply(agent) {
+		return scannerconfig.RankLow
+	}
+	return scannerconfig.RankHigh
+}
+
 // belowThreshold is scannerconfig.BelowThreshold, limited to the agents the switches apply to. GitHub
-// Copilot inside VS Code has no threshold setting, so it uses the IDE file's threshold, low when unset.
+// Copilot and Claude Code inside VS Code use the IDE file's threshold; both fall back to the agent's default
+// rank (defaultThresholdRank) when it is unset.
 func belowThreshold(agent agenthooks.AgentID, severity string) bool {
+	defaultRank := defaultThresholdRank(agent)
+	if inVSCode(agent) {
+		return scannerconfig.IDEBelowThreshold(severity, defaultRank)
+	}
 	if !switchesApply(agent) {
 		return false
 	}
-	if agent == agenthooks.AgentCopilotCLI && hostenv.InVSCode() {
-		return scannerconfig.IDEBelowThreshold(severity)
-	}
-	return scannerconfig.BelowThreshold(severity)
+	return scannerconfig.BelowThreshold(severity, defaultRank)
 }
 
 // agentToString converts agenthooks.AgentID enum to string representation for telemetry.

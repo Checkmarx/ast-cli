@@ -58,8 +58,8 @@ func TestCxBeforeFileEdit_SelfHealingOff(t *testing.T) {
 	}{
 		{"VS Code + OFF allows without scanning", agenthooks.AgentCopilotCLI, rootVSCodeFromMarketplace, off, false},
 		{"VS Code + ON scans", agenthooks.AgentCopilotCLI, rootVSCodeFromCLIInstall, "cx_self_healing_enabled=true\n", true},
-		{"VS Code + no IDE file scans (default ON)", agenthooks.AgentCopilotCLI, rootVSCodeFromCLIInstall, "", true},
-		{"VS Code + unknown schema scans", agenthooks.AgentCopilotCLI, rootVSCodeFromCLIInstall, "cx_schema_version=2\ncx_self_healing_enabled=false\n", true},
+		{"VS Code + no IDE file allows (default OFF)", agenthooks.AgentCopilotCLI, rootVSCodeFromCLIInstall, "", false},
+		{"VS Code + unknown schema allows (default OFF)", agenthooks.AgentCopilotCLI, rootVSCodeFromCLIInstall, "cx_schema_version=2\ncx_self_healing_enabled=true\n", false},
 		{"terminal ignores the IDE file", agenthooks.AgentCopilotCLI, rootCLI, off, true},
 		{"other agents ignore it", agenthooks.AgentWindsurf, rootVSCodeFromCLIInstall, off, true},
 	}
@@ -72,6 +72,89 @@ func TestCxBeforeFileEdit_SelfHealingOff(t *testing.T) {
 			v := cxBeforeFileEdit(secretsEdit(secret, tc.agent))
 			if v.Permit == tc.wantBlock {
 				t.Fatalf("Permit=%v, wantBlock=%v", v.Permit, tc.wantBlock)
+			}
+		})
+	}
+}
+
+// useClaudeHost sets the environment Claude Code gives its hooks.
+func useClaudeHost(t *testing.T, entrypoint string) {
+	t.Helper()
+	t.Setenv("CLAUDE_CODE_ENTRYPOINT", entrypoint)
+}
+
+func TestCxBeforeFileEdit_SelfHealingOff_Claude(t *testing.T) {
+	const off = "cx_schema_version=1\ncx_self_healing_enabled=false\n"
+	cases := []struct {
+		name       string
+		entrypoint string
+		ide        string
+		wantBlock  bool
+	}{
+		{"VS Code + OFF allows without scanning", "claude-vscode", off, false},
+		{"VS Code + ON scans", "claude-vscode", "cx_self_healing_enabled=true\n", true},
+		{"VS Code + no IDE file allows (default OFF)", "claude-vscode", "", false},
+		{"VS Code + unknown schema allows (default OFF)", "claude-vscode", "cx_schema_version=2\ncx_self_healing_enabled=true\n", false},
+		{"terminal ignores the IDE file", "cli", off, true},
+		{"no entrypoint ignores the IDE file", "", off, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resetHookGlobals(t)
+			useIDEConfig(t, tc.ide, "")
+			useClaudeHost(t, tc.entrypoint)
+			kicsScanner = kicsFinding("HIGH")
+			v := cxBeforeFileEdit(kicsEdit(agenthooks.AgentClaude))
+			if v.Permit == tc.wantBlock {
+				t.Fatalf("Permit=%v, wantBlock=%v", v.Permit, tc.wantBlock)
+			}
+		})
+	}
+}
+
+func TestSelfHealingOff_ClaudeAndCopilotAreIndependent(t *testing.T) {
+	const off = "cx_schema_version=1\ncx_self_healing_enabled=false\n"
+	resetHookGlobals(t)
+	useIDEConfig(t, off, "")
+	// Claude says VS Code, Copilot says terminal: only Claude stands down.
+	useClaudeHost(t, "claude-vscode")
+	useHost(t, rootCLI, "")
+	if !selfHealingOff(agenthooks.AgentClaude, "pre-file-write") {
+		t.Error("Claude in VS Code with the file OFF must stand down")
+	}
+	if selfHealingOff(agenthooks.AgentCopilotCLI, "pre-file-write") {
+		t.Error("Copilot in the terminal must ignore the file")
+	}
+	if selfHealingOff(agenthooks.AgentCursor, "pre-file-write") {
+		t.Error("other agents must ignore the file")
+	}
+}
+
+func TestScannerOnAndThreshold_ClaudeVSCodeUsesIDEFile(t *testing.T) {
+	const ideKicsOff = "cx_schema_version=1\ncx_kics_scanner_enabled=false\n"
+	const ideLow = "cx_schema_version=1\ncx_severity_threshold=low\n"
+	cases := []struct {
+		name       string
+		entrypoint string
+		ide        string
+		wantKics   bool
+		wantBelow  bool // is a Medium finding below the threshold
+	}{
+		{"VS Code follows the IDE scanner flag", "claude-vscode", ideKicsOff, false, true},
+		{"VS Code defaults to high (Medium is below it)", "claude-vscode", "cx_schema_version=1\n", true, true},
+		{"VS Code honours the IDE threshold", "claude-vscode", ideLow, true, false},
+		{"terminal keeps scanning with everything on", "cli", ideKicsOff + "cx_severity_threshold=low\n", true, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resetHookGlobals(t)
+			useIDEConfig(t, tc.ide, "")
+			useClaudeHost(t, tc.entrypoint)
+			if got := scannerOn(agenthooks.AgentClaude, scannerconfig.KICS); got != tc.wantKics {
+				t.Fatalf("scannerOn = %v, want %v", got, tc.wantKics)
+			}
+			if got := belowThreshold(agenthooks.AgentClaude, "Medium"); got != tc.wantBelow {
+				t.Fatalf("belowThreshold = %v, want %v", got, tc.wantBelow)
 			}
 		})
 	}
@@ -102,18 +185,18 @@ func TestScannerOn_VSCodeUsesIDEFile(t *testing.T) {
 	}
 }
 
-func TestBelowThreshold_VSCodeDefaultsToLow(t *testing.T) {
-	const cliHigh = "cx_severity_threshold=high\n"
+func TestBelowThreshold_VSCodeDefaultsToHigh(t *testing.T) {
+	const cliLow = "cx_severity_threshold=low\n"
 	cases := []struct {
 		name     string
 		root     string
 		ide, cli string
 		want     bool
 	}{
-		{"VS Code without a threshold blocks Medium (low)", rootVSCodeFromCLIInstall, "cx_schema_version=1\n", cliHigh, false},
-		{"VS Code without an IDE file blocks Medium (low)", rootVSCodeFromMarketplace, "", cliHigh, false},
-		{"VS Code honours a threshold in the IDE file", rootVSCodeFromCLIInstall, "cx_schema_version=1\n" + cliHigh, "", true},
-		{"terminal keeps the terminal threshold", rootCLI, "cx_schema_version=1\n", cliHigh, true},
+		{"VS Code without a threshold relaxes Medium (default high)", rootVSCodeFromCLIInstall, "cx_schema_version=1\n", "", true},
+		{"VS Code without an IDE file relaxes Medium (default high)", rootVSCodeFromMarketplace, "", "", true},
+		{"VS Code IDE file can still lower the threshold to low", rootVSCodeFromCLIInstall, "cx_schema_version=1\n" + cliLow, "", false},
+		{"terminal file is ignored by VS Code even when it sets low", rootVSCodeFromCLIInstall, "cx_schema_version=1\n", cliLow, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

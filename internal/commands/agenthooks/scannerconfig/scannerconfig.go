@@ -127,9 +127,9 @@ func ideProps(path string) (props map[string]string, ok bool) {
 	return props, true
 }
 
-// SelfHealingEnabled reports whether Checkmarx Self-Healing is on in VS Code. It is OFF only when the
-// VS Code state file is valid and cx_self_healing_enabled is a false-like value; a missing, unreadable
-// or unknown-schema file, a missing key or any other value means ON.
+// SelfHealingEnabled reports whether Checkmarx Self-Healing is on in VS Code. It is OFF BY DEFAULT: it is
+// on only when the VS Code state file is valid and sets cx_self_healing_enabled to anything but a
+// false-like value; a missing, unreadable, oversized or unknown-schema file or a missing key means OFF.
 func SelfHealingEnabled() bool {
 	return selfHealingIn(IDEPath())
 }
@@ -137,10 +137,10 @@ func SelfHealingEnabled() bool {
 func selfHealingIn(path string) bool {
 	props, ok := ideProps(path)
 	if !ok {
-		return true
+		return false
 	}
 	v, set := props[ideSelfHealingKey]
-	return !set || !isFalse(v)
+	return set && !isFalse(v)
 }
 
 // IDEEnabled is Enabled for events from VS Code: when the VS Code state file is valid its
@@ -173,52 +173,70 @@ const thresholdKey = "cx_severity_threshold"
 // package status such as "Malicious", an unexpected label) has no rank and is never relaxed.
 var severityRank = map[string]int{"low": 1, "medium": 2, "high": 3, "critical": 4}
 
+// unratedSeverity lists the labels for a finding that has no severity rating (a CVE without a score).
+// Such a finding is unknown, not dangerous, so it is below every threshold, low included, and never blocks.
+var unratedSeverity = map[string]bool{"none": true, "unknown": true}
+
+// RankLow and RankHigh are the severity ranks callers pass as a default when cx_severity_threshold is
+// blank, missing or invalid. RankLow filters nothing; RankHigh lets low/medium findings through.
+const (
+	RankLow  = 1
+	RankHigh = 3
+)
+
 // Threshold returns the minimum severity rank (1 low … 4 critical) a finding needs to block.
-// Blank, missing or invalid means low, so nothing is filtered.
-func Threshold() int {
-	return thresholdIn(Path())
+// Blank, missing or invalid falls back to defaultRank (pass RankLow or RankHigh).
+func Threshold(defaultRank int) int {
+	return thresholdIn(Path(), defaultRank)
 }
 
-func thresholdIn(path string) int {
+func thresholdIn(path string, defaultRank int) int {
 	value, _ := valueIn(path, thresholdKey)
-	return thresholdRank(value)
+	return thresholdRank(value, defaultRank)
 }
 
-// thresholdRank is the rank of a cx_severity_threshold value; blank or invalid means low (1).
-func thresholdRank(value string) int {
+// thresholdRank is the rank of a cx_severity_threshold value; blank or invalid falls back to defaultRank.
+func thresholdRank(value string, defaultRank int) int {
 	if rank, ok := severityRank[strings.ToLower(strings.TrimSpace(value))]; ok {
 		return rank
 	}
-	return 1
+	return defaultRank
 }
 
 // IDEThreshold is Threshold for events from VS Code. The VS Code extension writes cx_severity_threshold=low
 // to the VS Code state file, so only that file's cx_severity_threshold counts; a missing file, key or invalid
-// value is low (nothing filtered). The terminal's ~/.checkmarx/cx-onboarding.properties threshold never applies to VS Code.
-func IDEThreshold() int {
-	return ideThresholdIn(IDEPath())
+// value falls back to defaultRank. The terminal's ~/.checkmarx/cx-onboarding.properties threshold never
+// applies to VS Code.
+func IDEThreshold(defaultRank int) int {
+	return ideThresholdIn(IDEPath(), defaultRank)
 }
 
-func ideThresholdIn(path string) int {
+func ideThresholdIn(path string, defaultRank int) int {
 	props, ok := ideProps(path)
 	if !ok {
-		return 1
+		return defaultRank
 	}
-	return thresholdRank(props[thresholdKey])
+	return thresholdRank(props[thresholdKey], defaultRank)
 }
 
 // BelowThreshold reports whether a deny whose highest severity is `severity` should be let through
-// because it is under cx_severity_threshold. An unranked severity returns false (keep blocking).
-func BelowThreshold(severity string) bool {
-	return belowRank(severity, Threshold())
+// because it is under cx_severity_threshold. An unrated severity ("None", "Unknown") is under every
+// threshold and returns true; any other unranked severity returns false (keep blocking).
+// defaultRank is used when the threshold is blank, missing or invalid.
+func BelowThreshold(severity string, defaultRank int) bool {
+	return belowRank(severity, Threshold(defaultRank))
 }
 
 // IDEBelowThreshold is BelowThreshold for events from VS Code, against IDEThreshold.
-func IDEBelowThreshold(severity string) bool {
-	return belowRank(severity, IDEThreshold())
+func IDEBelowThreshold(severity string, defaultRank int) bool {
+	return belowRank(severity, IDEThreshold(defaultRank))
 }
 
 func belowRank(severity string, threshold int) bool {
-	rank, ok := severityRank[strings.ToLower(strings.TrimSpace(severity))]
+	label := strings.ToLower(strings.TrimSpace(severity))
+	if unratedSeverity[label] {
+		return true
+	}
+	rank, ok := severityRank[label]
 	return ok && rank < threshold
 }

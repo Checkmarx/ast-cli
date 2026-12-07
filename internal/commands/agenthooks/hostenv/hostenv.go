@@ -1,6 +1,6 @@
-// Package hostenv tells where a GitHub Copilot hook runs — the terminal Copilot CLI or GitHub Copilot
+// Package hostenv tells where a GitHub Copilot or Claude Code hook runs — the terminal CLI or the agent
 // inside VS Code — and derives the telemetry agent label from it. Shared by the cx hook handlers and the
-// guardrail packages so they cannot drift apart. Mirrors the cx-devassist Copilot plugin's
+// guardrail packages so they cannot drift apart. Mirrors the cx-devassist plugins'
 // _in_vscode / cx_in_vscode.
 package hostenv
 
@@ -67,16 +67,74 @@ func PluginHost() string {
 	return HostUnknown
 }
 
-// InVSCode reports whether this hook runs inside VS Code.
+// InVSCode reports whether this GitHub Copilot hook runs inside VS Code.
 func InVSCode() bool {
 	return PluginHost() == HostVSCode
 }
 
+// claudeAgent is the agent name the hook handlers use for Claude Code (see cx.agentToString).
+const claudeAgent = "Claude"
+
+// agentClaudeVSCode is the telemetry agent label for Claude Code inside VS Code. The terminal keeps "<agent>-cli".
+const agentClaudeVSCode = "Claude-VSCode"
+
+// Environment Claude Code gives its hooks (and the cx process they start). The terminal CLI and the Claude
+// Code VS Code extension run the same plugin from the same ~/.claude/plugins folder, so CLAUDE_PLUGIN_ROOT
+// cannot tell them apart; the entrypoint can. VS Code and TERM_PROGRAM variables are not used: the
+// integrated terminal sets them, so a `claude` started there would look like VS Code.
+//
+// CLAUDE_CODE_EXECPATH is NOT used to tell VS Code forks (Cursor, Windsurf, ...) apart from real VS Code:
+// Claude Code hooks (PreToolUse, PostToolUse, ...) never receive that variable at all — only the top-level
+// `claude` process does — so requiring it made ClaudeHost() always return HostCLI/HostOther from a hook,
+// never HostVSCode, regardless of which editor the extension actually runs in. The fork side effect this
+// accepts: a user who disables Self-Healing in real VS Code only (never ticking it in a fork) stays off by
+// default in the fork too, since the fork never writes ~/.checkmarx/cx-onboarding-ide.properties itself.
+const (
+	claudeEntrypointEnv    = "CLAUDE_CODE_ENTRYPOINT"
+	claudeVSCodeEntrypoint = "claude-vscode"
+)
+
+// ClaudeHost reports where this Claude Code hook runs, from the environment Claude Code sets:
+//   - CLAUDE_CODE_ENTRYPOINT unset: HostUnknown (terminal behaviour applies).
+//   - any entrypoint other than "claude-vscode" (cli, sdk-*, claude-desktop, mcp, ...): HostCLI.
+//   - "claude-vscode": HostVSCode.
+func ClaudeHost() string {
+	entrypoint := strings.ToLower(strings.TrimSpace(os.Getenv(claudeEntrypointEnv)))
+	if entrypoint == "" {
+		return HostUnknown
+	}
+	if entrypoint != claudeVSCodeEntrypoint {
+		return HostCLI
+	}
+	return HostVSCode
+}
+
+// ClaudeInVSCode reports whether this Claude Code hook runs inside VS Code.
+func ClaudeInVSCode() bool {
+	return ClaudeHost() == HostVSCode
+}
+
+// InVSCodeFor reports whether a hook of the given agent name runs inside VS Code. Only GitHub Copilot and
+// Claude Code have a VS Code mode; every other agent is never in VS Code.
+func InVSCodeFor(agent string) bool {
+	switch agent {
+	case copilotAgent:
+		return InVSCode()
+	case claudeAgent:
+		return ClaudeInVSCode()
+	}
+	return false
+}
+
 // TelemetryAgent is the telemetry `agent` value for an event from the given agent name: GitHub Copilot
-// inside VS Code is "Copilot-VSCode"; everything else keeps "<agent>-cli".
+// inside VS Code is "Copilot-VSCode", Claude Code inside VS Code is "Claude-VSCode"; everything else keeps
+// "<agent>-cli".
 func TelemetryAgent(agent string) string {
-	if agent != copilotAgent || !InVSCode() {
+	if !InVSCodeFor(agent) {
 		return agent + "-cli"
+	}
+	if agent == claudeAgent {
+		return agentClaudeVSCode
 	}
 	return agentVSCode
 }
