@@ -19,6 +19,11 @@ jobs:
     permissions:
       contents: read  # read the published release
       id-token: write  # for the AWS role (OIDC) in the dispatch workflow
-    uses: Checkmarx/plugins-release-workflow/.github/workflows/dispatch-workflow.yml@84b423985ac73b92847d17dafc6fb18467598863 # main
+    uses: Checkmarx/plugins-release-workflow/.github/workflows/dispatch-workflow.yml@ea5b6da2ec43e57fcd312c92508270e0151a6bf2 # main
     with:
       tag: ${{ inputs.tag }}
+    secrets:  # environment secrets of the release environment, passed by name
+      PLUGINS_APP_ROLE_ARN: ${{ secrets.PLUGINS_APP_ROLE_ARN }}
+      PLUGINS_APP_AWS_REGION: ${{ secrets.PLUGINS_APP_AWS_REGION }}
+      PLUGINS_APP_SECRET_NAME: ${{ secrets.PLUGINS_APP_SECRET_NAME }}
+      PLUGINS_APP_CLIENT_ID: ${{ secrets.PLUGINS_APP_CLIENT_ID }}
