@@ -87,7 +87,7 @@ func denyFrom(malicious, vulnerable []ossrealtime.OssPackage, workDir, agent, se
 }
 
 // aboveThreshold drops CVEs below the developer's severity threshold, and any package left with
-// none. Malicious packages never go through here. A CVE with an unknown severity is kept.
+// none. Malicious packages never go through here. A CVE with no severity rating (None/Unknown) is dropped at every threshold.
 func aboveThreshold(pkgs []ossrealtime.OssPackage) []ossrealtime.OssPackage {
 	if BelowThreshold == nil {
 		return pkgs
