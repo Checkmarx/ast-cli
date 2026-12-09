@@ -1,8 +1,8 @@
 name: Update dependent plugins
 
 # Run manually after the release is published (the release workflow creates a draft).
-# Opens the CLI version-update PRs in the wrappers and plugins; waits for approval
-# in the release environment.
+# Opens the CLI version-update PRs in the wrappers and plugins, and the Homebrew
+# formula PR in homebrew-ast-cli; each job waits for approval in the release environment.
 on:
   workflow_dispatch:
     inputs:
@@ -27,3 +27,217 @@ jobs:
       PLUGINS_APP_AWS_REGION: ${{ secrets.PLUGINS_APP_AWS_REGION }}
       PLUGINS_APP_SECRET_NAME: ${{ secrets.PLUGINS_APP_SECRET_NAME }}
       PLUGINS_APP_CLIENT_ID: ${{ secrets.PLUGINS_APP_CLIENT_ID }}
+
+  homebrew:
+    name: Update the Homebrew formula
+    runs-on: cx-public-ubuntu-x64
+    environment: release
+    timeout-minutes: 15
+    permissions:
+      contents: read  # read the published release and its checksums
+      id-token: write  # for configure-aws-credentials to assume the AWS role via OIDC
+    concurrency:
+      group: homebrew-formula-${{ inputs.tag }}
+      cancel-in-progress: false
+    defaults:
+      run:
+        shell: bash
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Check the release is published and immutable
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${GITHUB_REF_NAME}" != "main" ]; then
+            echo "::error::Run this workflow from main (current ref: ${GITHUB_REF_NAME})."
+            exit 1
+          fi
+          if ! [[ "${TAG}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'${TAG}' is not a release tag (expected 1.2.3)."
+            exit 1
+          fi
+          if ! release=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" 2>/dev/null); then
+            echo "::error::No published release ${TAG}. Publish the release first (drafts are not accepted)."
+            exit 1
+          fi
+          if [ "$(jq -r '.draft or .prerelease' <<< "${release}")" != "false" ]; then
+            echo "::error::Release ${TAG} is a draft or a pre-release."
+            exit 1
+          fi
+          if [ "$(jq -r '.immutable' <<< "${release}")" != "true" ]; then
+            echo "::error::Release ${TAG} is not immutable yet."
+            exit 1
+          fi
+          for asset in "ast-cli_${TAG}_checksums.txt" "ast-cli_${TAG}_darwin_x64.tar.gz" "ast-cli_${TAG}_linux_x64.tar.gz" \
+                       "ast-cli_${TAG}_linux_arm64.tar.gz" "ast-cli_${TAG}_linux_armv6.tar.gz"; do
+            if [ "$(jq --arg n "${asset}" '[.assets[] | select(.name == $n)] | length' <<< "${release}")" != "1" ]; then
+              echo "::error::Release ${TAG} has no asset ${asset}."
+              exit 1
+            fi
+          done
+          echo "Release ${TAG} is published and immutable, with all formula archives."
+
+      - name: Read the archive checksums
+        id: checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --pattern "ast-cli_${TAG}_checksums.txt" --dir "${RUNNER_TEMP}/checksums"
+          for platform in darwin_x64 linux_x64 linux_arm64 linux_armv6; do
+            sum=$(awk -v f="ast-cli_${TAG}_${platform}.tar.gz" '$2 == f { print $1 }' "${RUNNER_TEMP}/checksums/ast-cli_${TAG}_checksums.txt")
+            if ! [[ "${sum}" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "::error::No sha256 for ast-cli_${TAG}_${platform}.tar.gz in the release checksums."
+              exit 1
+            fi
+            echo "${platform}=${sum}" >> "${GITHUB_OUTPUT}"
+          done
+
+      - name: Configure AWS credentials
+        uses: step-security/configure-aws-credentials@1448016543d4432bd608e0de7871c7bf9e9be925 # v6.2.1
+        with:
+          role-to-assume: ${{ secrets.PLUGINS_APP_ROLE_ARN }}
+          aws-region: ${{ secrets.PLUGINS_APP_AWS_REGION }}
+          role-session-name: plugins-release-homebrew
+
+      - name: Fetch GitHub App private key
+        uses: step-security/aws-secretsmanager-get-secrets@102b6b2a2528747bcc321bb99ef326d8be7ef58f # v3.0.1
+        with:
+          secret-ids: PLUGINS_APP_KEY,${{ secrets.PLUGINS_APP_SECRET_NAME }}
+
+      - name: Mask each line of the private key
+        run: |
+          while IFS= read -r line; do
+            line="${line%$'\r'}"
+            if [ -n "${line}" ]; then
+              echo "::add-mask::${line}"
+            fi
+          done <<< "${PLUGINS_APP_KEY}"
+
+      - name: Create GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ secrets.PLUGINS_APP_CLIENT_ID }}
+          private-key: ${{ env.PLUGINS_APP_KEY }}
+          owner: Checkmarx
+          repositories: homebrew-ast-cli
+          permission-contents: write  # push the formula branch
+          permission-pull-requests: write  # open the PR and enable auto-merge
+
+      - name: Remove the private key from the environment
+        run: echo "PLUGINS_APP_KEY=" >> "${GITHUB_ENV}"
+
+      - name: Checkout homebrew-ast-cli
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          repository: Checkmarx/homebrew-ast-cli
+          ref: main
+          path: homebrew-ast-cli
+          token: ${{ steps.app-token.outputs.token }}
+          persist-credentials: false
+
+      - name: Update Formula/ast-cli.rb
+        id: formula
+        working-directory: homebrew-ast-cli
+        env:
+          SHA_DARWIN_X64: ${{ steps.checksums.outputs.darwin_x64 }}
+          SHA_LINUX_X64: ${{ steps.checksums.outputs.linux_x64 }}
+          SHA_LINUX_ARM64: ${{ steps.checksums.outputs.linux_arm64 }}
+          SHA_LINUX_ARMV6: ${{ steps.checksums.outputs.linux_armv6 }}
+        run: |
+          f=Formula/ast-cli.rb
+          old=$(grep -oP '^\s*version "\K[0-9]+\.[0-9]+\.[0-9]+(?=")' "${f}")
+          if [ -z "${old}" ]; then
+            echo "::error::Could not read the current version from ${f}."
+            exit 1
+          fi
+          if [ "${old}" = "${TAG}" ]; then
+            echo "The formula is already at ${TAG}."
+            echo "changed=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          declare -A sums=([darwin_x64]="${SHA_DARWIN_X64}" [linux_x64]="${SHA_LINUX_X64}" \
+                           [linux_arm64]="${SHA_LINUX_ARM64}" [linux_armv6]="${SHA_LINUX_ARMV6}")
+          old_re="${old//./\\.}"
+          sed -i "s/^\(\s*version \)\"${old_re}\"/\1\"${TAG}\"/" "${f}"
+          for platform in "${!sums[@]}"; do
+            # The url line of each archive is followed by its sha256 line.
+            sed -i "/ast-cli_${old_re}_${platform}\.tar\.gz/{s|/download/${old_re}/ast-cli_${old_re}_${platform}\.tar\.gz|/download/${TAG}/ast-cli_${TAG}_${platform}.tar.gz|;n;s|sha256 \"[0-9a-f]\{64\}\"|sha256 \"${sums[${platform}]}\"|}" "${f}"
+          done
+          # Exactly version + 4 url + 4 sha256 lines must change, and nothing may still point to the old version.
+          for platform in "${!sums[@]}"; do
+            if ! grep -A1 -F "/download/${TAG}/ast-cli_${TAG}_${platform}.tar.gz" "${f}" | grep -qF "sha256 \"${sums[${platform}]}\""; then
+              echo "::error::The ${platform} url/sha256 pair was not updated in ${f}."
+              exit 1
+            fi
+          done
+          if grep -qF "${old}" "${f}"; then
+            echo "::error::${f} still mentions ${old}."
+            exit 1
+          fi
+          read -r added removed _ < <(git diff --numstat -- "${f}")
+          if [ "${added}" != "9" ] || [ "${removed}" != "9" ]; then
+            echo "::error::Expected 9 changed lines in ${f}, got +${added}/-${removed}."
+            exit 1
+          fi
+          git --no-pager diff -- "${f}"
+          {
+            echo "changed=true"
+            echo "old=${old}"
+          } >> "${GITHUB_OUTPUT}"
+
+      # Until everyone stops updating the formula by hand: never overwrite someone else's open PR branch.
+      - name: Look for an open PR for this version
+        id: existing
+        if: steps.formula.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          BRANCH: feature/ast-cli-${{ inputs.tag }}
+          BOT: ${{ steps.app-token.outputs.app-slug }}[bot]
+        run: |
+          pr=$(gh api "repos/Checkmarx/homebrew-ast-cli/pulls?state=open&head=Checkmarx:${BRANCH}" \
+            --jq '.[0] | select(. != null) | "\(.user.login) \(.html_url)"')
+          if [ -n "${pr}" ] && [ "${pr%% *}" != "${BOT}" ]; then
+            echo "::notice::${pr#* } (by ${pr%% *}) already updates the formula to ${TAG}; leaving it as is."
+            echo "url=${pr#* }" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Create Pull Request
+        id: create_pull_request
+        if: steps.formula.outputs.changed == 'true' && steps.existing.outputs.url == ''
+        uses: step-security/create-pull-request@50c103da2b9ca12cd5bc013fc6931051a5aa872b # v8.1.1
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          path: homebrew-ast-cli
+          base: main
+          branch: feature/ast-cli-${{ inputs.tag }}
+          commit-message: Update ast-cli.rb for ast-cli-${{ inputs.tag }}
+          title: Update ast-cli.rb for ast-cli-${{ inputs.tag }}
+          body: |
+            Updates the formula from ${{ steps.formula.outputs.old }} to ast-cli [${{ inputs.tag }}](https://github.com/Checkmarx/ast-cli/releases/tag/${{ inputs.tag }}): version, and the URL and sha256 of the 4 archives, taken from `ast-cli_${{ inputs.tag }}_checksums.txt` of the published release.
+
+      - name: Enable auto-merge (squash after 2 cx-maintainers approvals)
+        if: steps.create_pull_request.outputs.pull-request-number != ''
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          PR_NUMBER: ${{ steps.create_pull_request.outputs.pull-request-number }}
+        run: gh pr merge "${PR_NUMBER}" --repo Checkmarx/homebrew-ast-cli --auto --squash
+
+      - name: Job summary
+        env:
+          CHANGED: ${{ steps.formula.outputs.changed }}
+          EXISTING_PR: ${{ steps.existing.outputs.url }}
+          PR_URL: ${{ steps.create_pull_request.outputs.pull-request-url }}
+        run: |
+          {
+            echo "### Homebrew formula for ast-cli ${TAG}"
+            echo ""
+            if [ "${CHANGED}" != "true" ]; then
+              echo "Formula/ast-cli.rb is already at ${TAG}; no PR."
+            elif [ -n "${EXISTING_PR}" ]; then
+              echo "${EXISTING_PR} (opened by hand) already updates the formula; no new PR."
+            else
+              echo "${PR_URL} merges automatically after 2 approvals from cx-maintainers."
+            fi
+          } >> "${GITHUB_STEP_SUMMARY}"
