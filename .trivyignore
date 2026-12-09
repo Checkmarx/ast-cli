@@ -1,0 +1,20 @@
+# Temporary ignores (AST-198407). Remove each entry once its fix is available to CI.
+
+# anchore/syft is pinned at v1.21.0 on purpose (AST-188320, binary size).
+# v1.42.3 needs containerd 2.2.4 + runtime-spec 1.3.0 and breaks the build.
+CVE-2026-33481
+
+# github.com/docker/docker (indirect, via syft): fixes (29.3.1 / 25.0.19 backport) are not
+# published under this module path (latest v28.5.2). Daemon/plugin code is not used by the CLI.
+CVE-2026-33997
+CVE-2026-92542
+
+# golang.org/x/net and Go stdlib: fixed in x/net v0.64.0 and Go 1.26.12 / 1.27.5.
+# x/net v0.64.0 is not yet served by the golang.echohq.com proxy (404) and Go 1.26.12 is not yet
+# in the actions/go-versions manifest, so CI cannot use them. Bump both, then delete these lines.
+CVE-2026-97044
+CVE-2026-97047
+CVE-2026-97048
+CVE-2026-97049
+CVE-2026-97050
+CVE-2026-97053
