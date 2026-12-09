@@ -22,6 +22,10 @@ jobs:
         uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11 # v6
         with:
           persist-credentials: false
+      - name: Set up Go version
+        uses: actions/setup-go@4d34df0c2316fe8122ab82dc22947d607c0c91f9 #v4
+        with:
+          go-version-file: go.mod
       - name: Build the project
         run: go build -o ./cx ./cmd
       - name: Build Docker image
