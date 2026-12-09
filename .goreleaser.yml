@@ -121,32 +121,8 @@ universal_binaries:
     hooks:
       post: bash -c 'envsubst < gonMac.hcl > /tmp/gonMac.hcl && gon /tmp/gonMac.hcl || (echo "gon failed, force-detaching DMG volume..."; hdiutil detach /Volumes/cx -force 2>/dev/null || true; gon /tmp/gonMac.hcl)'
 
-# brews:
-#   - skip: true
-#     tap:
-#       owner: checkmarx
-#       name: homebrew-ast-cli
-#       token: "{{ .Env.GO_BOT_TOKEN }}"
-#     ids:
-#       - cx
-#       - cx-mac-universal
-#     folder: Formula
-#     homepage: https://github.com/Checkmarx/ast-cli
-#     description: CLI for Checkmarx One
-#     license: Apache
-#     test: |
-#       system "#{bin}/cx version"
-#     install: |-
-#       bin.install "cx"
-#       # Install bash completion
-#       output = Utils.popen_read("#{bin}/cx utils completion -s bash")
-#       (bash_completion/"cx").write output
-#       # Install zsh completion
-#       output = Utils.popen_read("#{bin}/cx utils completion -s zsh")
-#       (zsh_completion/"_cx").write output
-#       # Install fish completion
-#       output = Utils.popen_read("#{bin}/cx utils completion -s fish")
-#       (fish_completion/"cx.fish").write output
+# The Homebrew formula (Checkmarx/homebrew-ast-cli) is updated by the homebrew job of
+# .github/workflows/update-dependent-plugins.yml after the release is published.
 
 blobs:
   - provider: s3
