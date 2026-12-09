@@ -186,6 +186,14 @@ var (
 	MaxDefaultFilterFileSizeBytes int64 = maxDefaultFilterFileSizeMB * mbBytes
 )
 
+func hasOverridePolicyManagementPermission(jwtWrapper wrappers.JWTWrapper) (bool, error) {
+	tenantID, err := jwtWrapper.ExtractTenantIDFromToken()
+	if err != nil {
+		return false, err
+	}
+	return jwtWrapper.CheckPermission(tenantID, OverridePolicyManagement, wrappers.PermissionResourceTypeGlobal)
+}
+
 func NewScanCommand(
 	applicationsWrapper wrappers.ApplicationsWrapper,
 	scansWrapper wrappers.ScansWrapper,
@@ -2972,7 +2980,7 @@ func runCreateScanCommand(
 		// Check if the user has permission to override policy management if --ignore-policy is set
 		ignorePolicyFlagOmit := false
 		if ignorePolicy {
-			overridePolicyManagementPer, err := jwtWrapper.CheckPermissionByAccessToken(OverridePolicyManagement)
+			overridePolicyManagementPer, err := hasOverridePolicyManagementPermission(jwtWrapper)
 			if err != nil {
 				return err
 			}
@@ -4130,6 +4138,11 @@ func deprecatedFlagValue(cmd *cobra.Command, deprecatedFlagKey, inUseFlagKey str
 }
 
 func validateCreateScanFlags(cmd *cobra.Command) error {
+	reportFormats, _ := cmd.Flags().GetString(commonParams.TargetFormatFlag)
+	if err := printer.ValidateReportFormats(reportFormats); err != nil {
+		return err
+	}
+
 	isSbomScan, _ := cmd.PersistentFlags().GetBool(commonParams.SbomFlag)
 	branch := strings.TrimSpace(viper.GetString(commonParams.BranchKey))
 	if branch == "" && !isSbomScan {

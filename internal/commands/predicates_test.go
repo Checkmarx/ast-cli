@@ -3,7 +3,9 @@
 package commands
 
 import (
+	"bytes"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -239,20 +241,11 @@ func TestRunTriageGetStates_ScanTypeSwitch(t *testing.T) {
 			description:             "Should return system states for KICS when feature flag is disabled",
 		},
 		{
-			name:                    "SCA scan type with SCA custom states enabled",
+			name:                    "SCA scan type with custom states enabled",
 			scanType:                "sca",
 			customStatesFeatureFlag: wrappers.FeatureFlagResponseModel{Name: wrappers.CustomStatesFeatureFlag, Status: true},
-			scanTypeFeatureFlag:     wrappers.FeatureFlagResponseModel{Name: "SCA_CUSTOM_STATES", Status: true},
 			expectedError:           false,
-			description:             "Should successfully get custom states for SCA when feature flag is enabled",
-		},
-		{
-			name:                    "SCA scan type with SCA custom states disabled",
-			scanType:                "sca",
-			customStatesFeatureFlag: wrappers.FeatureFlagResponseModel{Name: wrappers.CustomStatesFeatureFlag, Status: true},
-			scanTypeFeatureFlag:     wrappers.FeatureFlagResponseModel{Name: "SCA_CUSTOM_STATES", Status: false},
-			expectedError:           false,
-			description:             "Should return system states for SCA when feature flag is disabled",
+			description:             "Should successfully get custom states for SCA when the custom states feature flag is enabled",
 		},
 		{
 			name:                    "SAST scan type with SAST custom states enabled",
@@ -290,7 +283,6 @@ func TestRunTriageGetStates_ScanTypeSwitch(t *testing.T) {
 			name:                    "SCA with mixed case scan type",
 			scanType:                "ScA",
 			customStatesFeatureFlag: wrappers.FeatureFlagResponseModel{Name: wrappers.CustomStatesFeatureFlag, Status: true},
-			scanTypeFeatureFlag:     wrappers.FeatureFlagResponseModel{Name: "SCA_CUSTOM_STATES", Status: true},
 			expectedError:           false,
 			description:             "Should handle mixed case scan type correctly",
 		},
@@ -307,8 +299,10 @@ func TestRunTriageGetStates_ScanTypeSwitch(t *testing.T) {
 			mock.Flag = tt.customStatesFeatureFlag
 			cmd := triageGetStatesSubCommand(mockCustomStatesWrapper, mockFeatureFlagsWrapper)
 
-			// Then set the scan-type specific feature flag for the actual execution
-			mock.Flag = tt.scanTypeFeatureFlag
+			// Then set the scan-type specific feature flag for the actual execution (SCA has none)
+			if tt.scanTypeFeatureFlag.Name != "" {
+				mock.Flag = tt.scanTypeFeatureFlag
+			}
 			cmd.SetArgs([]string{"--scan-type", tt.scanType})
 
 			err := cmd.Execute()
@@ -377,7 +371,7 @@ func TestRunTriageGetStates_WithAllFlag(t *testing.T) {
 			case "kics":
 				mock.Flag = wrappers.FeatureFlagResponseModel{Name: "KICS_CUSTOM_STATES_ENABLED", Status: true}
 			case "sca":
-				mock.Flag = wrappers.FeatureFlagResponseModel{Name: "SCA_CUSTOM_STATES", Status: true}
+				// SCA has no scan-type specific flag; the custom states flag set above stays enabled
 			default:
 				mock.Flag = wrappers.FeatureFlagResponseModel{Name: "SAST_CUSTOM_STATES_ENABLED", Status: true}
 			}
@@ -902,4 +896,24 @@ func TestPrepareScaTriagePayloadWithMissingVulnerabilityId(t *testing.T) {
 	payload, err := prepareScaTriagePayload(vulnerabilityDetails, comment, state, projectID)
 	assert.NilError(t, err)
 	assert.Assert(t, payload != nil, "Expected payload to be non-nil even without vulnerabilityId")
+}
+
+func TestRunTriageGetStates_ScaReturnsCustomStatesWithoutScaFlag(t *testing.T) {
+	clearFlags()
+	// Global custom states flag on, SAST flag off; assert SCA returns custom states.
+	mock.Flags = wrappers.FeatureFlagsResponseModel{
+		{Name: wrappers.CustomStatesFeatureFlag, Status: true},
+	}
+	defer clearFlags()
+
+	mockCustomStatesWrapper := &mock.CustomStatesMockWrapper{}
+	mockFeatureFlagsWrapper := &mock.FeatureFlagsMockWrapper{}
+	cmd := triageGetStatesSubCommand(mockCustomStatesWrapper, mockFeatureFlagsWrapper)
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"--scan-type", "sca"})
+
+	err := cmd.Execute()
+	assert.NilError(t, err)
+	assert.Assert(t, strings.Contains(out.String(), "demo3"), "Expected SCA custom states in output, got: %s", out.String())
 }
