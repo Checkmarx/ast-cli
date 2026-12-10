@@ -79,6 +79,42 @@ func TestRunTelemetryAI_PassesEventAttributesAndSessionID(t *testing.T) {
 	})
 }
 
+func TestRunTelemetryAI_TypeAndSubTypePassThrough(t *testing.T) {
+	tests := []struct {
+		name      string
+		eventType string
+		subType   string
+	}{
+		{name: "authentication", eventType: "authentication", subType: "authentication"},
+		{name: "hooks detect scan", eventType: "hooks-detect", subType: "scan"},
+		{name: "hooks ignore package", eventType: "hooks-ignore", subType: "ignorePackage"},
+		{name: "hooks remediate AI assist", eventType: "hooks-remediate", subType: "fixWithAIAssist"},
+		{name: "click", eventType: "click", subType: "ast-results.viewPackageDetails"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var captured *wrappers.DataForAITelemetry
+			telemetryWrapper := mock.TelemetryMockWrapper{
+				CustomSendAIDataToLog: func(data *wrappers.DataForAITelemetry) error {
+					captured = data
+					return nil
+				},
+			}
+
+			cmd := NewTelemetryCommand(telemetryWrapper)
+			cmd.SetOut(io.Discard)
+			cmd.SetArgs([]string{"ai", "--type", tt.eventType, "--sub-type", tt.subType, "--engine", "secrets"})
+			err := cmd.Execute()
+
+			assert.NilError(t, err)
+			assert.Assert(t, captured != nil, "expected telemetry data to be sent")
+			assert.Equal(t, tt.eventType, captured.Type)
+			assert.Equal(t, tt.subType, captured.SubType)
+		})
+	}
+}
+
 func TestRunTelemetryAI_SendToLogSuccess(t *testing.T) {
 	mock.Flag = wrappers.FeatureFlagResponseModel{Name: wrappers.OssRealtimeEnabled, Status: true}
 	execCmdNilAssertion(
