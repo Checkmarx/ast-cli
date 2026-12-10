@@ -333,25 +333,41 @@ func secretsApply(agent agenthooks.AgentID) bool {
 // scannerOn is scannerconfig.Enabled, limited to the agents the switches apply to. GitHub Copilot inside
 // VS Code takes the switches from the VS Code extension's IDE file instead, while that file is valid.
 func scannerOn(agent agenthooks.AgentID, s scannerconfig.Scanner) bool {
+	if host := ideHost(agent); host != "" {
+		return scannerconfig.IDEEnabledFor(host, s)
+	}
 	if !switchesApply(agent) {
 		return true
-	}
-	if agent == agenthooks.AgentCopilotCLI && hostenv.InVSCode() {
-		return scannerconfig.IDEEnabled(s)
 	}
 	return scannerconfig.Enabled(s)
 }
 
-// selfHealingOff reports whether this GitHub Copilot hook runs inside VS Code with the VS Code extension's
-// "Checkmarx Self-Healing" setting unticked (a valid IDE file saying cx_self_healing_enabled=false). The
-// file-write scans then stand down without telemetry; shell commands and prompts are handled as before.
-// The plugin's own hook scripts already stop before running cx in that case; this covers hooks that
-// call cx directly. A missing or invalid IDE file means on, and the terminal Copilot CLI never reads it.
+// ideHost is the IDE whose onboarding file decides Self-Healing for this hook: hostenv.HostVSCode for GitHub
+// Copilot or Claude Code inside VS Code, hostenv.HostJetBrains for Claude Code inside a JetBrains IDE (its AI
+// chat or integrated terminal), and "" for everything else. A terminal CLI (the standalone `claude` included),
+// a VS Code fork and every other agent keep their existing behaviour and never read an IDE file.
+func ideHost(agent agenthooks.AgentID) string {
+	switch agent {
+	case agenthooks.AgentCopilotCLI:
+		return hostenv.IDEHostFor("Copilot")
+	case agenthooks.AgentClaude:
+		return hostenv.IDEHostFor("Claude")
+	}
+	return ""
+}
+
+// selfHealingOff reports whether this GitHub Copilot or Claude Code hook runs inside an IDE (VS Code, or a
+// JetBrains IDE for Claude Code) with Checkmarx Self-Healing off. It is off by default: only that IDE's valid
+// state file turning cx_self_healing_enabled on (the IDE's "Enable Self-Healing" setting) keeps the scans
+// running. The file-write scans stand down without telemetry; shell commands, MCP calls and prompts are
+// handled as before. The plugins' own hook scripts already stop before running cx in that case; this covers
+// hooks that call cx directly. The terminal CLIs never read an IDE file.
 func selfHealingOff(agent agenthooks.AgentID, hook string) bool {
-	if agent != agenthooks.AgentCopilotCLI || !hostenv.InVSCode() || scannerconfig.SelfHealingEnabled() {
+	host := ideHost(agent)
+	if host == "" || scannerconfig.SelfHealingEnabledFor(host) {
 		return false
 	}
-	logger.PrintfIfVerbose("hooks: copilot-cli %s allowed without scanning host=vscode skip_reason=self_healing_disabled", hook)
+	logger.PrintfIfVerbose("hooks: %s %s allowed without scanning host=%s skip_reason=self_healing_disabled", strings.ToLower(agentToString(agent)), hook, host)
 	return true
 }
 
@@ -365,16 +381,15 @@ func defaultThresholdRank(agent agenthooks.AgentID) int {
 	return scannerconfig.RankHigh
 }
 
-// belowThreshold is scannerconfig.BelowThreshold, limited to the agents the switches apply to. GitHub
-// Copilot inside VS Code has no threshold setting, so it uses the IDE file's threshold, defaulting per
-// defaultThresholdRank when unset.
+// belowThreshold is scannerconfig.BelowThreshold, limited to the agents the switches apply to. GitHub Copilot
+// and Claude Code inside an IDE use that IDE's threshold, defaulting per defaultThresholdRank when unset.
 func belowThreshold(agent agenthooks.AgentID, severity string) bool {
 	if !switchesApply(agent) {
 		return false
 	}
 	defaultRank := defaultThresholdRank(agent)
-	if agent == agenthooks.AgentCopilotCLI && hostenv.InVSCode() {
-		return scannerconfig.IDEBelowThreshold(severity, defaultRank)
+	if host := ideHost(agent); host != "" {
+		return scannerconfig.IDEBelowThresholdFor(host, severity, defaultRank)
 	}
 	return scannerconfig.BelowThreshold(severity, defaultRank)
 }
