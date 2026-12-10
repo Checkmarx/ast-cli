@@ -88,12 +88,12 @@ func TestIDEHostFor(t *testing.T) {
 
 func TestTelemetryAgent_JetBrains(t *testing.T) {
 	useJetBrainsEnv(t, "sdk-ts", "air-chat", "", "")
-	if got := TelemetryAgent("Claude"); got != "Claude-JetBrains" {
-		t.Errorf("chat: TelemetryAgent(Claude) = %q", got)
+	if got := TelemetryAgent("Claude"); got != agentClaudeJetBrains {
+		t.Errorf("chat:TelemetryAgent(Claude) = %q", got)
 	}
 	useJetBrainsEnv(t, "cli", "", "JetBrains-JediTerm", "")
-	if got := TelemetryAgent("Claude"); got != "Claude-JetBrains" {
-		t.Errorf("terminal: TelemetryAgent(Claude) = %q", got)
+	if got := TelemetryAgent("Claude"); got != agentClaudeJetBrains {
+		t.Errorf("terminal:TelemetryAgent(Claude) = %q", got)
 	}
 	if got := TelemetryAgent("Copilot"); got != "Copilot-cli" {
 		t.Errorf("other agents keep their label: TelemetryAgent(Copilot) = %q", got)

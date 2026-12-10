@@ -144,7 +144,7 @@ func TestScannerOnAndThreshold_JetBrainsFollowsTheIDESettings(t *testing.T) {
 	}{
 		{"chat follows the IDE scanner flag and threshold", jbChat, false, true},
 		{"terminal follows the IDE scanner flag and threshold", jbTerminal, false, true},
-		{"the standalone CLI keeps scanning with everything on", standaloneCLI, true, false},
+		{"the standalone CLI ignores the IDE file and uses its default (high)", standaloneCLI, true, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

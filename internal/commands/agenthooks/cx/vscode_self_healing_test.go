@@ -150,11 +150,11 @@ func TestScannerOnAndThreshold_ClaudeVSCodeUsesIDEFile(t *testing.T) {
 		wantKics   bool
 		wantBelow  bool // is a Medium finding below the threshold
 	}{
-		{"VS Code follows the IDE scanner flag", "claude-vscode", claudeExecVSCode, ideKicsOff, false, false},
-		{"VS Code defaults to low (Medium blocks)", "claude-vscode", claudeExecVSCode, "cx_schema_version=1\n", true, false},
+		{"VS Code follows the IDE scanner flag", "claude-vscode", claudeExecVSCode, ideKicsOff, false, true},
+		{"VS Code defaults to high (Medium passes)", "claude-vscode", claudeExecVSCode, "cx_schema_version=1\n", true, true},
 		{"VS Code honours the IDE threshold", "claude-vscode", claudeExecVSCode, ideHigh, true, true},
-		{"terminal keeps scanning with everything on", "cli", claudeExecVSCode, ideKicsOff + "cx_severity_threshold=critical\n", true, false},
-		{"VS Code fork keeps scanning with everything on", "claude-vscode", claudeExecCursor, ideHigh + "cx_kics_scanner_enabled=false\n", true, false},
+		{"terminal ignores the IDE file and uses its default (high)", "cli", claudeExecVSCode, ideKicsOff + "cx_severity_threshold=critical\n", true, true},
+		{"VS Code fork ignores the IDE file and uses its default (high)", "claude-vscode", claudeExecCursor, ideHigh + "cx_kics_scanner_enabled=false\n", true, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -171,10 +171,10 @@ func TestScannerOnAndThreshold_ClaudeVSCodeUsesIDEFile(t *testing.T) {
 	}
 }
 
-func TestSecretsGuardrail_StillSkippedForClaudeInVSCode(t *testing.T) {
-	// The secrets guardrail is not part of this change: Claude keeps skipping it, in VS Code too.
-	if secretsApply(agenthooks.AgentClaude) {
-		t.Fatal("secretsApply must stay false for Claude")
+func TestSecretsGuardrail_RunsForClaudeInVSCode(t *testing.T) {
+	// The secrets guardrail runs for Claude, in VS Code too (AST-196419); only Cursor, Gemini and Codex skip it.
+	if !secretsApply(agenthooks.AgentClaude) {
+		t.Fatal("secretsApply must be true for Claude")
 	}
 }
 
