@@ -32,8 +32,8 @@ jobs:
             exit 1
           fi
           
-          if ! [[ "$PR_BRANCH" =~ ^(bug|fix|feature|other)/ ]]; then
-            echo "::error::Branch name must start with 'bug/' or 'feature/' or 'other/'."
+          if ! [[ "$PR_BRANCH" =~ ^((bug|fix|feature|other)/|staging$) ]]; then
+            echo "::error::Branch name must start with 'bug/' or 'feature/' or 'other/', or be 'staging'."
             exit 1
           fi
 

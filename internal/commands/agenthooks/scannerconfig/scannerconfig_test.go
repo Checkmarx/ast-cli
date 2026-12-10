@@ -103,12 +103,15 @@ func TestThresholdIn(t *testing.T) {
 		"cx_severity_threshold=high\ncx_severity_threshold=low\n": 1, // last wins
 	}
 	for body, want := range cases {
-		if got := thresholdIn(write(t, body)); got != want {
+		if got := thresholdIn(write(t, body), RankLow); got != want {
 			t.Errorf("%q: got %d, want %d", body, got, want)
 		}
 	}
-	if thresholdIn(filepath.Join(t.TempDir(), "missing")) != 1 || thresholdIn("") != 1 {
+	if thresholdIn(filepath.Join(t.TempDir(), "missing"), RankLow) != 1 || thresholdIn("", RankLow) != 1 {
 		t.Error("missing file / path must mean low")
+	}
+	if got := thresholdIn(filepath.Join(t.TempDir(), "missing"), RankHigh); got != RankHigh {
+		t.Errorf("missing file with a high default must mean high: got %d", got)
 	}
 }
 
@@ -126,14 +129,21 @@ func TestBelowThreshold(t *testing.T) {
 	for sev, want := range map[string]bool{
 		"Low": true, "MEDIUM": true, "High": false, "Critical": false,
 		"": false, "Malicious": false, "weird": false, // unranked is never relaxed
+		"None": true, "unknown": true, // unrated is below every threshold
 	} {
-		if got := BelowThreshold(sev); got != want {
+		if got := BelowThreshold(sev, RankLow); got != want {
 			t.Errorf("high threshold, %q: got %v, want %v", sev, got, want)
 		}
 	}
 	set("cx_severity_threshold=\n")
-	if BelowThreshold("Low") {
-		t.Error("blank threshold must filter nothing")
+	if BelowThreshold("Low", RankLow) {
+		t.Error("blank threshold must filter nothing with a low default")
+	}
+	if !BelowThreshold("Low", RankHigh) {
+		t.Error("blank threshold must filter Low with a high default")
+	}
+	if BelowThreshold("High", RankHigh) {
+		t.Error("blank threshold must not filter High with a high default")
 	}
 }
 
@@ -241,11 +251,11 @@ func TestIDEThresholdIn(t *testing.T) {
 		"cx_schema_version=2\ncx_severity_threshold=high\n": 1, // unknown schema: file ignored
 	}
 	for body, want := range cases {
-		if got := ideThresholdIn(writeIDE(t, body)); got != want {
+		if got := ideThresholdIn(writeIDE(t, body), RankLow); got != want {
 			t.Errorf("%q: got %d, want %d", body, got, want)
 		}
 	}
-	if ideThresholdIn(filepath.Join(t.TempDir(), "missing")) != 1 || ideThresholdIn("") != 1 {
+	if ideThresholdIn(filepath.Join(t.TempDir(), "missing"), RankLow) != 1 || ideThresholdIn("", RankLow) != 1 {
 		t.Error("missing IDE file / path must mean low")
 	}
 }
@@ -257,10 +267,10 @@ func TestIDEBelowThresholdIgnoresTerminalThreshold(t *testing.T) {
 	_ = os.MkdirAll(filepath.Join(dir, ".checkmarx"), 0o755)
 	_ = os.WriteFile(Path(), []byte("cx_severity_threshold=critical\n"), 0o600)
 	_ = os.WriteFile(IDEPath(), []byte("cx_schema_version=1\ncx_self_healing_enabled=true\n"), 0o600)
-	if !BelowThreshold("High") {
+	if !BelowThreshold("High", RankLow) {
 		t.Error("terminal: a critical threshold must relax High")
 	}
-	if IDEBelowThreshold("Low") || IDEBelowThreshold("High") {
-		t.Error("VS Code without a threshold must block at every severity (low)")
+	if IDEBelowThreshold("Low", RankLow) || IDEBelowThreshold("High", RankLow) {
+		t.Error("VS Code without a threshold must block at every severity (low default)")
 	}
 }

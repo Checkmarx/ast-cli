@@ -40,6 +40,9 @@ const (
 	RetryDelayUsage                = "Time between retries in seconds, use with --" + RetryFlag
 	SourcesFlag                    = "file-source"
 	IgnoredFilePathFlag            = "ignored-file-path"
+	SeverityThresholdFlag          = "severity-threshold"
+	SeverityThresholdFlagUsage     = "Minimum severity threshold to report (critical, high, medium, low, info). Default: all severities."
+	SeverityThresholdMaliciousNote = " Malicious findings are always included."
 	SourcesFlagSh                  = "s"
 	TenantFlag                     = "tenant"
 	TenantFlagUsage                = "Checkmarx tenant"
