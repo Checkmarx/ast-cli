@@ -75,15 +75,16 @@ func TestPluginHostFromPlugin(t *testing.T) {
 	}
 }
 
+//nolint:goconst // test fixtures repeat values on purpose
 func TestTelemetryAgent(t *testing.T) {
 	cases := []struct {
 		name, agent, root, want string
 	}{
-		{"terminal Copilot", "Copilot", rootCLI, "Copilot-cli"},
-		{"VS Code copy of a Copilot CLI install", "Copilot", rootVSCodeFromCLIInstall, "Copilot-VSCode"},
-		{"VS Code marketplace install", "Copilot", rootVSCodeFromMarketplace, "Copilot-VSCode"},
-		{"VS Code fork stays -cli", "Copilot", `C:\Users\u\AppData\Roaming\Windsurf\agentPlugins\x\1a`, "Copilot-cli"},
-		{"no host signal stays -cli", "Copilot", "", "Copilot-cli"},
+		{"terminal Copilot", copilotAgent, rootCLI, "Copilot-cli"},
+		{"VS Code copy of a Copilot CLI install", copilotAgent, rootVSCodeFromCLIInstall, agentVSCode},
+		{"VS Code marketplace install", copilotAgent, rootVSCodeFromMarketplace, agentVSCode},
+		{"VS Code fork stays -cli", copilotAgent, `C:\Users\u\AppData\Roaming\Windsurf\agentPlugins\x\1a`, "Copilot-cli"},
+		{"no host signal stays -cli", copilotAgent, "", "Copilot-cli"},
 		{"other agents unchanged in VS Code", "Claude", rootVSCodeFromCLIInstall, "Claude-cli"},
 		{"other agents unchanged", "Cursor", "", "Cursor-cli"},
 	}

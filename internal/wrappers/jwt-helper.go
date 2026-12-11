@@ -296,7 +296,9 @@ func GetUniqueID() string {
 		return uniqueID
 	}
 
-	logger.PrintIfVerbose("Existing unique ID invalid format, regenerating")
+	if uniqueID != "" {
+		logger.PrintIfVerbose("Existing unique ID invalid format, regenerating")
+	}
 
 	// Generate new unique id
 	currentUser, err := user.Current()

@@ -1,12 +1,14 @@
 package asca
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	agenthooks "github.com/Checkmarx/ast-cx-hooks"
-	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/hostenv"
+	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/hooktelemetry"
 	"github.com/checkmarx/ast-cli/internal/params"
 	"github.com/checkmarx/ast-cli/internal/services"
 	"github.com/checkmarx/ast-cli/internal/services/realtimeengine/ignore"
@@ -41,7 +43,8 @@ var BelowThreshold func(severity string) bool
 // `cx ignore-vulnerability` (the realtime ignore file) are filtered out before the
 // verdict. Fail-open on infrastructure errors (ASCA install fail, engine unavailable, panic).
 func ScanFileEdit(ev *agenthooks.FileEditEvent, telemetryWrapper wrappers.TelemetryWrapper, agent string) (blocked bool, reason, context, severity string) {
-	findingCount := 0
+	scanned := false
+	var severities []string
 
 	defer func() {
 		if r := recover(); r != nil {
@@ -49,7 +52,9 @@ func ScanFileEdit(ev *agenthooks.FileEditEvent, telemetryWrapper wrappers.Teleme
 			reason = ""
 			context = ""
 		}
-		logASCATelemetry(telemetryWrapper, agent, ev.SessionID, findingCount)
+		if scanned {
+			hooktelemetry.LogScan(telemetryWrapper, agent, "Asca", ev.SessionID, ev.WorkDir, severities)
+		}
 	}()
 
 	if !isSupportedByASCA(ev.FilePath) {
@@ -79,19 +84,22 @@ func ScanFileEdit(ev *agenthooks.FileEditEvent, telemetryWrapper wrappers.Teleme
 	// Stage and scan the proposed (new) content
 	stagedNew, cleanupNew, err := stageForScan(ev.FilePath, newContent, ev.SessionID, ev.Agent)
 	if err != nil {
+		hooktelemetry.LogScanFailure(telemetryWrapper, agent, "Asca", ev.SessionID, ev.WorkDir, err)
 		return false, "", "", ""
 	}
 	defer cleanupNew()
 
 	ascaParams.FilePath = stagedNew
 	newResult, err := services.CreateASCAScanRequest(ascaParams, wrapperParams)
-	if err != nil || newResult == nil {
-		return false, "", "", ""
+	if err == nil && (newResult == nil || newResult.Error != nil) {
+		err = errors.New("ASCA did not return successful results")
 	}
-	if newResult.Error != nil {
+	if err != nil {
+		hooktelemetry.LogScanFailure(telemetryWrapper, agent, "Asca", ev.SessionID, ev.WorkDir, err)
 		return false, "", "", ""
 	}
 	if len(newResult.ScanDetails) == 0 {
+		scanned = true
 		return false, "", "", ""
 	}
 
@@ -101,17 +109,27 @@ func ScanFileEdit(ev *agenthooks.FileEditEvent, telemetryWrapper wrappers.Teleme
 		var err error
 		newFindings, err = deltaFindings(ev, originalContent, ascaParams, wrapperParams, newResult.ScanDetails)
 		if err != nil {
-			newFindings = nil
+			hooktelemetry.LogScanFailure(telemetryWrapper, agent, "Asca", ev.SessionID, ev.WorkDir, err)
+			return false, "", "", ""
 		}
+	}
+	// Telemetry reports what was DETECTED; the threshold only decides what is denied.
+	detected := newFindings
+	scanned = true
+	for i := range detected {
+		severities = append(severities, detected[i].Severity)
 	}
 	newFindings = aboveThreshold(newFindings)
 	if len(newFindings) == 0 {
-		findingCount = 0
 		return false, "", "", ""
 	}
 
+	ids := make([]string, 0, len(newFindings))
+	for i := range newFindings {
+		ids = append(ids, strconv.FormatUint(uint64(newFindings[i].RuleID), 10))
+	}
 	r, c := formatFindings(ev.FilePath, newFindings, ev.WorkDir, agent, ev.SessionID)
-	findingCount = len(newFindings)
+	hooktelemetry.SetRemediationFindings(ids, len(newFindings))
 	return true, r, c, highestSeverity(newFindings)
 }
 
@@ -183,28 +201,4 @@ func existingIgnoreFilePath(workDir string) string {
 func shouldUpdateVersion() bool {
 	v := viper.GetString(params.DisableASCALatestVersionKey)
 	return v != "true"
-}
-
-// logASCATelemetry sends a telemetry event for ASCA scan results.
-// Called once after ASCA scan is performed with the actual finding count.
-func logASCATelemetry(telemetryWrapper wrappers.TelemetryWrapper, agent, sessionID string, totalCount int) {
-	if telemetryWrapper == nil || totalCount == 0 {
-		return
-	}
-
-	telemetryData := &wrappers.DataForAITelemetry{
-		Agent:            hostenv.TelemetryAgent(agent),
-		AIProvider:       agent,
-		Engine:           "Asca",
-		TotalCount:       totalCount,
-		UniqueID:         wrappers.GetUniqueID(),
-		Type:             "hooks-detect",
-		SubType:          "scan",
-		ScanType:         "asca",
-		AiAgentSessionId: sessionID,
-	}
-
-	if err := telemetryWrapper.SendAIDataToLog(telemetryData); err != nil {
-		// fail-open
-	}
 }

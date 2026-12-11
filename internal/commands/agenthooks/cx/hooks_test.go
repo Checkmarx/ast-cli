@@ -20,6 +20,7 @@ import (
 	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/guardrails"
 	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/guardrails/kics"
 	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/guardrails/secrets"
+	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/hooktelemetry"
 	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/sca"
 	"github.com/checkmarx/ast-cli/internal/services/realtimeengine"
 	"github.com/checkmarx/ast-cli/internal/services/realtimeengine/iacrealtime"
@@ -194,6 +195,7 @@ func TestCxBeforeToolCall_ToolRule_AsksUser(t *testing.T) {
 	}
 }
 
+//nolint:goconst // test fixtures repeat values on purpose
 func TestCxBeforeToolCall_SCAFinding_DeniesWithContext(t *testing.T) {
 	resetHookGlobals(t)
 	tel := &recordingTelemetry{}
@@ -222,8 +224,8 @@ func TestCxBeforeToolCall_SCAFinding_DeniesWithContext(t *testing.T) {
 	if len(tel.calls) != 1 {
 		t.Fatalf("expected 1 telemetry call, got %d", len(tel.calls))
 	}
-	if tel.calls[0].Engine != "SCA" {
-		t.Errorf("Engine = %q, want SCA", tel.calls[0].Engine)
+	if tel.calls[0].Engine != "oss" || tel.calls[0].ScanType != "oss" {
+		t.Errorf("Engine/ScanType = %q/%q, want oss/oss", tel.calls[0].Engine, tel.calls[0].ScanType)
 	}
 }
 
@@ -414,8 +416,8 @@ func TestCxBeforeFileEdit_SCAManifest_RejectsWithContext(t *testing.T) {
 	if len(tel.calls) != 1 {
 		t.Fatalf("expected 1 telemetry call, got %d", len(tel.calls))
 	}
-	if tel.calls[0].Engine != "Oss" {
-		t.Errorf("Engine = %q, want Oss", tel.calls[0].Engine)
+	if tel.calls[0].Engine != "oss" || tel.calls[0].ScanType != "oss" {
+		t.Errorf("Engine/ScanType = %q/%q, want oss/oss", tel.calls[0].Engine, tel.calls[0].ScanType)
 	}
 }
 
@@ -623,18 +625,21 @@ func TestRegisterGuardrails_AndPassThrough(t *testing.T) {
 	}
 }
 
+//nolint:goconst // test fixtures repeat values on purpose
 func TestLogRemediationTelemetry(t *testing.T) {
 	resetHookGlobals(t)
 
 	t.Run("nil_wrapper_noop", func(t *testing.T) {
 		telemetryWrapper = nil
-		logRemediationTelemetry("Claude", "SCA", "High", "s1") // must not panic
+		logRemediationTelemetry("Claude", "SCA", "High", "s1", "", "guidance") // must not panic
 	})
 
 	t.Run("sends_payload", func(t *testing.T) {
 		tel := &recordingTelemetry{}
 		telemetryWrapper = tel
-		logRemediationTelemetry("Cursor", "Asca", "Critical", "sess-9")
+		const ruleID = "1027"
+		hooktelemetry.SetRemediationFindings([]string{ruleID, ruleID}, 2)
+		logRemediationTelemetry("Cursor", "Asca", "Critical", "sess-9", "", "guidance")
 		if len(tel.calls) != 1 {
 			t.Fatalf("got %d calls, want 1", len(tel.calls))
 		}
@@ -648,6 +653,11 @@ func TestLogRemediationTelemetry(t *testing.T) {
 		if got.Type != telemetryTypeHooksRemediate || got.SubType != "fixWithAIAssist" {
 			t.Errorf("Type/SubType = %q/%q", got.Type, got.SubType)
 		}
+		assert.Equal(t, 2, got.TotalCount)
+		assert.Equal(t, ruleID, (*got.EventAttributes)["vulnerabilityId"])
+		if got.StatusResult != "Remediation completed successfully." {
+			t.Errorf("StatusResult = %q", got.StatusResult)
+		}
 		if got.ProblemSeverity != "Critical" || got.AiAgentSessionId != "sess-9" {
 			t.Errorf("severity/session = %q/%q", got.ProblemSeverity, got.AiAgentSessionId)
 		}
@@ -656,7 +666,7 @@ func TestLogRemediationTelemetry(t *testing.T) {
 	t.Run("send_error_fail_open", func(t *testing.T) {
 		tel := &recordingTelemetry{err: os.ErrPermission}
 		telemetryWrapper = tel
-		logRemediationTelemetry("Claude", "SCA", "High", "s2") // must not panic
+		logRemediationTelemetry("Claude", "SCA", "High", "s2", "", "guidance") // must not panic
 		if len(tel.calls) != 1 {
 			t.Fatalf("got %d calls, want 1", len(tel.calls))
 		}
@@ -858,7 +868,7 @@ func TestLogRemediationTelemetry_NilWrapper_NoOp(t *testing.T) {
 
 	telemetryWrapper = nil
 	assert.NotPanics(t, func() {
-		logRemediationTelemetry("Claude", "SCA", "finding", "remediation")
+		logRemediationTelemetry("Claude", "SCA", "finding", "remediation", "", "guidance")
 	})
 }
 
@@ -868,7 +878,7 @@ func TestLogRemediationTelemetry_WithWrapper_Sends(t *testing.T) {
 
 	telemetryWrapper = mock.TelemetryMockWrapper{}
 	assert.NotPanics(t, func() {
-		logRemediationTelemetry("Claude", "SCA", "finding", "remediation")
+		logRemediationTelemetry("Claude", "SCA", "finding", "remediation", "", "guidance")
 	})
 }
 
@@ -963,4 +973,21 @@ func TestCodexApplyPatch_KICSFinding_DeniesEndToEnd(t *testing.T) {
 	out := readStdout()
 	assert.Contains(t, out, `"permissionDecision":"deny"`)
 	assert.Contains(t, out, "KICS")
+}
+
+func TestLogRemediationTelemetry_MissingGuidance(t *testing.T) {
+	resetHookGlobals(t)
+	tel := &recordingTelemetry{}
+	telemetryWrapper = tel
+	hooktelemetry.SetRemediationFindings([]string{"rule-id"}, 1)
+	logRemediationTelemetry("Copilot", "Asca", "High", "session", "", "")
+	if len(tel.calls) != 1 {
+		t.Fatalf("got %d events, want 1", len(tel.calls))
+	}
+	event := tel.calls[0]
+	if event.Status != "failure" || event.TotalCount != 0 ||
+		event.StatusResult != "Remediation failed. Reason: remediation_instructions_missing, Error Code: None" ||
+		(*event.EventAttributes)["reasonCode"] != "remediation_instructions_missing" {
+		t.Fatalf("unexpected remediation failure: %+v", event)
+	}
 }

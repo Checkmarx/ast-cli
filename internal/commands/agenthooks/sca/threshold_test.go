@@ -30,6 +30,25 @@ func TestAboveThreshold_DropsLowCVEsAndEmptyPackages(t *testing.T) {
 	}
 }
 
+//nolint:goconst // test fixtures repeat values on purpose
+func TestHighestVulnSeverityUsesScanSeverityRules(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		findings []ossrealtime.Vulnerability
+		want     string
+	}{
+		{name: "info", findings: []ossrealtime.Vulnerability{{Severity: "Info"}}, want: "Info"},
+		{name: "mixed case", findings: []ossrealtime.Vulnerability{{Severity: "Medium"}, {Severity: "high"}}, want: "High"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			packages := []ossrealtime.OssPackage{{Vulnerabilities: tc.findings}}
+			if got := highestVulnSeverity(packages); got != tc.want {
+				t.Fatalf("highestVulnSeverity() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestDenyFrom_MaliciousIgnoresThreshold(t *testing.T) {
 	old := BelowThreshold
 	t.Cleanup(func() { BelowThreshold = old })

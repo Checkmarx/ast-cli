@@ -21,6 +21,7 @@ const (
 	TotalCountFlag                 = "total-count"
 	AgentVersionFlag               = "agent-version"
 	CxPluginVersionFlag            = "cx-plugin-version"
+	AIAgentSessionIDFlag           = "ai-agent-session-id"
 	PluginTypeFlag                 = "plugin-type"
 	RepoURLFlag                    = "repo-url"
 	EventAttributesFlag            = "event-attributes"

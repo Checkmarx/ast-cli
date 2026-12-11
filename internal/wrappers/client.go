@@ -704,6 +704,47 @@ func InvalidateAccessTokenCache() {
 	cachedAccessTime = time.Time{}
 }
 
+// isSecureRealmScheme accepts https, and plain http only for a loopback host, so the key is never
+// exchanged in clear text with a realm named by the key itself.
+func isSecureRealmScheme(realm *url.URL) bool {
+	if realm.Scheme == "https" {
+		return true
+	}
+	if realm.Scheme != "http" {
+		return false
+	}
+	host := realm.Hostname()
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// ExchangeLoginAPIKey verifies the supplied key with IAM without using the access-token cache.
+func ExchangeLoginAPIKey(apiKey string) (string, error) {
+	logger.RegisterSensitiveValue(apiKey)
+	realmURL, err := ExtractFromTokenClaims(apiKey, audienceClaimKey)
+	if err != nil {
+		return "", err
+	}
+	parsedRealm, err := url.Parse(realmURL)
+	if err != nil || parsedRealm.Hostname() == "" || parsedRealm.User != nil ||
+		!isSecureRealmScheme(parsedRealm) || parsedRealm.RawQuery != "" || parsedRealm.Fragment != "" {
+		return "", errors.New("API key has an invalid IAM realm URL")
+	}
+	accessToken, err := getNewToken(getAPIKeyPayload(apiKey), strings.TrimRight(realmURL, "/")+"/"+BaseAuthURLSuffix)
+	if err == nil && accessToken == "" {
+		return "", errors.New("API key sign-in returned no access token")
+	}
+	return accessToken, err
+}
+
+// CacheAuthenticatedAccessToken reuses the token from a successful login for same-process requests.
+func CacheAuthenticatedAccessToken(accessToken string) {
+	writeCredentialsToCache(accessToken)
+}
+
 func writeCredentialsToCache(accessToken string) {
 	credentialsMutex.Lock()
 	defer credentialsMutex.Unlock()

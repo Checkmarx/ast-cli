@@ -3,6 +3,7 @@ package sca
 import (
 	"os"
 
+	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/hooktelemetry"
 	"github.com/checkmarx/ast-cli/internal/services/realtimeengine/ossrealtime"
 )
 
@@ -20,9 +21,13 @@ var BelowThreshold func(severity string) bool
 func (s *Scanner) CheckBashInstall(command, workDir, agent, sessionID string) (finding, remediation, severity string) {
 	s.workDir = workDir
 	for _, req := range ParseInstall(command) {
-		mal, vuln, err := s.scanRequest(req, workDir)
+		mal, vuln, scanned, err := s.scanRequest(req, workDir)
 		if err != nil {
+			hooktelemetry.LogScanFailure(s.Telemetry, agent, hooktelemetry.EngineOSS, sessionID, workDir, err)
 			continue
+		}
+		if scanned {
+			s.logScan(agent, sessionID, workDir, mal, vuln)
 		}
 		if f, r, sev := denyFrom(mal, vuln, workDir, agent, sessionID); f != "" {
 			return f, r, sev
@@ -31,18 +36,21 @@ func (s *Scanner) CheckBashInstall(command, workDir, agent, sessionID string) (f
 	return "", "", ""
 }
 
-func (s *Scanner) scanRequest(req InstallRequest, workDir string) (malicious, vulnerable []ossrealtime.OssPackage, err error) {
+// scanRequest scans one install request. scanned is false when there was nothing to scan.
+func (s *Scanner) scanRequest(req InstallRequest, workDir string) (malicious, vulnerable []ossrealtime.OssPackage, scanned bool, err error) {
 	if req.ManifestRef != "" {
 		path := resolveRef(req.ManifestRef, workDir)
 		if _, statErr := os.Stat(path); statErr != nil {
-			return nil, nil, nil
+			return nil, nil, false, nil
 		}
-		return s.ScanFile(path)
+		malicious, vulnerable, err = s.ScanFile(path)
+		return malicious, vulnerable, true, err
 	}
 	if len(req.Packages) == 0 {
-		return nil, nil, nil
+		return nil, nil, false, nil
 	}
-	return s.ScanPackages(req.Manager.Format(), req.Packages)
+	malicious, vulnerable, err = s.ScanPackages(req.Manager.Format(), req.Packages)
+	return malicious, vulnerable, true, err
 }
 
 // CheckManifestEdit is the entry point for the pre-file-edit guardrail. It
@@ -64,8 +72,10 @@ func (s *Scanner) CheckManifestEdit(filePath string, afterContent []byte, workDi
 	}
 	mal, vuln, err := s.ScanPackages(format, added)
 	if err != nil {
+		hooktelemetry.LogScanFailure(s.Telemetry, agent, hooktelemetry.EngineOSS, sessionID, workDir, err)
 		return "", "", ""
 	}
+	s.logScan(agent, sessionID, workDir, mal, vuln)
 	return denyFrom(mal, vuln, workDir, agent, sessionID)
 }
 
@@ -76,14 +86,58 @@ func denyFrom(malicious, vulnerable []ossrealtime.OssPackage, workDir, agent, se
 	tag := provenanceTag(agent)
 	if len(malicious) > 0 {
 		f, r := DenyMalicious(malicious, agent)
+		hooktelemetry.SetRemediationFindings(maliciousPackageIDs(malicious), len(malicious))
 		return tag + " " + f, tag + " " + r, statusMalicious
 	}
 	vulnerable = aboveThreshold(vulnerable)
 	if len(vulnerable) > 0 {
 		f, r := DenyVulnerable(vulnerable, workDir, agent, sessionID)
+		ids := vulnerableCVEs(vulnerable)
+		hooktelemetry.SetRemediationFindings(ids, len(ids))
 		return tag + " " + f, tag + " " + r, highestVulnSeverity(vulnerable)
 	}
 	return "", "", ""
+}
+
+// logScan sends the SCA scan (hooks-detect) event for a completed scan: every detected CVE counted by
+// severity, plus one Critical per malicious package. Like the other engines it reports what was
+// DETECTED (the severity threshold only decides the deny), a clean scan included. Fail-open.
+func (s *Scanner) logScan(agent, sessionID, workDir string, malicious, vulnerable []ossrealtime.OssPackage) {
+	severities := make([]string, 0, len(malicious))
+	for range malicious {
+		severities = append(severities, "Critical")
+	}
+	for i := range vulnerable {
+		for _, v := range vulnerable[i].Vulnerabilities {
+			severities = append(severities, v.Severity)
+		}
+	}
+	hooktelemetry.LogScan(s.Telemetry, agent, hooktelemetry.EngineOSS, sessionID, workDir, severities)
+}
+
+// maliciousPackageIDs identifies denied malicious packages as name@version (they have no CVE),
+// reported as vulnerabilityId.
+func maliciousPackageIDs(pkgs []ossrealtime.OssPackage) []string {
+	ids := make([]string, 0, len(pkgs))
+	for i := range pkgs {
+		id := pkgs[i].PackageName
+		if pkgs[i].PackageVersion != "" {
+			id += "@" + pkgs[i].PackageVersion
+		}
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+// vulnerableCVEs lists the CVE ids of the denied vulnerable packages, reported as vulnerabilityId.
+func vulnerableCVEs(pkgs []ossrealtime.OssPackage) []string {
+	var ids []string
+	for i := range pkgs {
+		for _, v := range pkgs[i].Vulnerabilities {
+			ids = append(ids, v.CVE)
+		}
+	}
+	return ids
 }
 
 // aboveThreshold drops CVEs below the developer's severity threshold, and any package left with
@@ -111,16 +165,12 @@ func aboveThreshold(pkgs []ossrealtime.OssPackage) []ossrealtime.OssPackage {
 
 // highestVulnSeverity returns the highest CVE severity across all vulnerable packages.
 func highestVulnSeverity(pkgs []ossrealtime.OssPackage) string {
-	rank := map[string]int{"Critical": 4, "High": 3, "Medium": 2, "Low": 1}
-	best := ""
-	bestRank := -1
+	var severities []string
 	for i := range pkgs {
-		for _, v := range pkgs[i].Vulnerabilities {
-			if r, ok := rank[v.Severity]; ok && r > bestRank {
-				bestRank = r
-				best = v.Severity
-			}
+		for _, vulnerability := range pkgs[i].Vulnerabilities {
+			severities = append(severities, vulnerability.Severity)
 		}
 	}
-	return best
+	highest, _ := hooktelemetry.ScanSeveritySummary(severities)
+	return highest
 }
