@@ -108,6 +108,10 @@ func TestRunTelemetryAI_AuthenticationWithoutAgentSkipsSend(t *testing.T) {
 			assert.NilError(t, cmd.Execute())
 			assert.Assert(t, !called, "authentication telemetry should be skipped")
 			assert.Equal(t, viper.GetString(params.SessionIDConfigKey), "existing-session")
+		})
+	}
+}
+
 func TestRunTelemetryAI_TypeAndSubTypePassThrough(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -133,7 +137,7 @@ func TestRunTelemetryAI_TypeAndSubTypePassThrough(t *testing.T) {
 
 			cmd := NewTelemetryCommand(telemetryWrapper)
 			cmd.SetOut(io.Discard)
-			cmd.SetArgs([]string{"ai", "--type", tt.eventType, "--sub-type", tt.subType, "--engine", "secrets"})
+			cmd.SetArgs([]string{"ai", "--type", tt.eventType, "--sub-type", tt.subType, "--engine", "secrets", "--agent", "Cursor"})
 			err := cmd.Execute()
 
 			assert.NilError(t, err)

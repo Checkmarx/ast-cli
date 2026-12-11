@@ -18,8 +18,6 @@ const (
 	telemetrySuccessStatus  = "success"
 )
 
-const keyValuePairsSplit = 2
-
 func NewTelemetryCommand(telemetryWrapper wrappers.TelemetryWrapper) *cobra.Command {
 	telemetryCmd := &cobra.Command{
 		Use:   "telemetry",
