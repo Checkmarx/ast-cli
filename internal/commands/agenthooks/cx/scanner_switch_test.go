@@ -185,12 +185,12 @@ func TestCxBeforeFileEdit_SeverityThreshold_SecretsMixed(t *testing.T) {
 	}
 }
 
-// The switches and secret detection are features of every agent except Cursor, Gemini and Codex: those three skip secret
-// detection and, with the shared properties file present, keeps ASCA/KICS/SCA blocking at any severity.
+// The switches and secret detection are features of every agent except Cursor and Gemini: those two skip secret
+// detection, ignore the scanner switches and keep ASCA/KICS/SCA blocking at any severity.
 func TestSwitches_IgnoredForOtherAgents(t *testing.T) {
 	const secret = "ghp_other_agent_secret_value"
 	others := []agenthooks.AgentID{
-		agenthooks.AgentCursor, agenthooks.AgentGemini, agenthooks.AgentCodex,
+		agenthooks.AgentCursor, agenthooks.AgentGemini,
 	}
 	for _, agent := range others {
 		t.Run(agentToString(agent)+"/secrets are skipped", func(t *testing.T) {
@@ -220,12 +220,12 @@ func TestSwitches_IgnoredForOtherAgents(t *testing.T) {
 	}
 }
 
-func TestSwitchesApply_ExcludesThreeAgents(t *testing.T) {
+func TestSwitchesApply_ExcludesCursorAndGemini(t *testing.T) {
 	for agent, want := range map[agenthooks.AgentID]bool{
 		agenthooks.AgentCopilotCLI: true, agenthooks.AgentCopilot: true,
 		agenthooks.AgentDroid: true, agenthooks.AgentWindsurf: true,
 		agenthooks.AgentClaude: true, agenthooks.AgentCursor: false, agenthooks.AgentGemini: false,
-		agenthooks.AgentCodex: false,
+		agenthooks.AgentCodex: true,
 	} {
 		if got := switchesApply(agent); got != want {
 			t.Errorf("%s: got %v, want %v", agentToString(agent), got, want)
@@ -233,12 +233,12 @@ func TestSwitchesApply_ExcludesThreeAgents(t *testing.T) {
 	}
 }
 
-func TestSecretsApply_ExcludesThreeAgents(t *testing.T) {
+func TestSecretsApply_ExcludesCursorAndGemini(t *testing.T) {
 	for agent, want := range map[agenthooks.AgentID]bool{
 		agenthooks.AgentCopilotCLI: true, agenthooks.AgentCopilot: true,
 		agenthooks.AgentDroid: true, agenthooks.AgentWindsurf: true,
 		agenthooks.AgentClaude: true, agenthooks.AgentCursor: false,
-		agenthooks.AgentGemini: false, agenthooks.AgentCodex: false,
+		agenthooks.AgentGemini: false, agenthooks.AgentCodex: true,
 	} {
 		if got := secretsApply(agent); got != want {
 			t.Errorf("%s: got %v, want %v", agentToString(agent), got, want)
@@ -246,15 +246,14 @@ func TestSecretsApply_ExcludesThreeAgents(t *testing.T) {
 	}
 }
 
-// Every agent switchesApply covers defaults cx_severity_threshold to high when unset; the three
-// excluded agents (Cursor, Gemini, Codex) never relax, so their default rank is immaterial but still low.
-func TestDefaultThresholdRank_IsHighForSwitchesApplyAgents(t *testing.T) {
+// Every agent thresholdApplies covers defaults cx_severity_threshold to high when unset; the two
+// excluded agents (Cursor, Gemini) never relax, so their default rank is immaterial but still low.
+func TestDefaultThresholdRank_IsHighForThresholdAgents(t *testing.T) {
 	for agent, want := range map[agenthooks.AgentID]int{
 		agenthooks.AgentClaude: scannerconfig.RankHigh, agenthooks.AgentCopilot: scannerconfig.RankHigh,
 		agenthooks.AgentCopilotCLI: scannerconfig.RankHigh, agenthooks.AgentDroid: scannerconfig.RankHigh,
-		agenthooks.AgentWindsurf: scannerconfig.RankHigh,
-		agenthooks.AgentCursor:   scannerconfig.RankLow, agenthooks.AgentGemini: scannerconfig.RankLow,
-		agenthooks.AgentCodex: scannerconfig.RankLow,
+		agenthooks.AgentWindsurf: scannerconfig.RankHigh, agenthooks.AgentCodex: scannerconfig.RankHigh,
+		agenthooks.AgentCursor: scannerconfig.RankLow, agenthooks.AgentGemini: scannerconfig.RankLow,
 	} {
 		if got := defaultThresholdRank(agent); got != want {
 			t.Errorf("%s: got %d, want %d", agentToString(agent), got, want)
@@ -262,10 +261,54 @@ func TestDefaultThresholdRank_IsHighForSwitchesApplyAgents(t *testing.T) {
 	}
 }
 
-// Claude Code and GitHub Copilot CLI honour secret detection, the scanner switches and the severity threshold.
+func TestThresholdApplies_CoversCodex(t *testing.T) {
+	for agent, want := range map[agenthooks.AgentID]bool{
+		agenthooks.AgentClaude: true, agenthooks.AgentCopilotCLI: true, agenthooks.AgentCopilot: true,
+		agenthooks.AgentDroid: true, agenthooks.AgentWindsurf: true, agenthooks.AgentCodex: true,
+		agenthooks.AgentCursor: false, agenthooks.AgentGemini: false,
+	} {
+		if got := thresholdApplies(agent); got != want {
+			t.Errorf("%s: got %v, want %v", agentToString(agent), got, want)
+		}
+	}
+}
+
+// Codex honours cx_severity_threshold (default high), the scanner switches and secret detection, like
+// Claude and Copilot (TestSwitches_HonouredForClaudeAndCopilot).
+func TestCxBeforeFileEdit_SeverityThreshold_Codex(t *testing.T) {
+	cases := []struct {
+		name      string
+		config    string
+		severity  string
+		wantBlock bool
+	}{
+		{"no config blocks critical", "", "CRITICAL", true},
+		{"no config blocks high", "", "HIGH", true},
+		{"no config lets medium through", "", "MEDIUM", false},
+		{"no config lets low through", "", "LOW", false},
+		{"blank threshold defaults to high", "cx_severity_threshold=\n", "MEDIUM", false},
+		{"invalid threshold defaults to high", "cx_severity_threshold=hihg\n", "LOW", false},
+		{"critical threshold lets high through", "cx_severity_threshold=critical\n", "HIGH", false},
+		{"medium threshold blocks medium", "cx_severity_threshold=medium\n", "MEDIUM", true},
+		{"low threshold blocks low", "cx_severity_threshold=low\n", "LOW", true},
+		{"unknown severity is never relaxed", "", "", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resetHookGlobals(t)
+			useScannerConfig(t, tc.config)
+			kicsScanner = kicsFinding(tc.severity)
+			if v := cxBeforeFileEdit(kicsEdit(agenthooks.AgentCodex)); v.Permit == tc.wantBlock {
+				t.Fatalf("Permit=%v, wantBlock=%v", v.Permit, tc.wantBlock)
+			}
+		})
+	}
+}
+
+// Claude Code, GitHub Copilot CLI and Codex honour secret detection, the scanner switches and the severity threshold.
 func TestSwitches_HonouredForClaudeAndCopilot(t *testing.T) {
 	const secret = "ghp_supported_agent_secret_value"
-	for _, agent := range []agenthooks.AgentID{agenthooks.AgentClaude, agenthooks.AgentCopilotCLI} {
+	for _, agent := range []agenthooks.AgentID{agenthooks.AgentClaude, agenthooks.AgentCopilotCLI, agenthooks.AgentCodex} {
 		t.Run(agentToString(agent)+"/secrets block by default", func(t *testing.T) {
 			resetHookGlobals(t)
 			useScannerConfig(t, "")

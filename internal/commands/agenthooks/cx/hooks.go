@@ -310,21 +310,21 @@ func logRemediationTelemetry(agent, engine, severity, sessionID string) {
 	}
 }
 
-// switchesApply reports whether the ~/.checkmarx/cx-onboarding.properties scanner switches and severity
-// threshold are honoured for this agent. Cursor, Gemini and Codex are excluded for now: they keep
-// scanning with ASCA / KICS / SCA and blocking at any severity even when the shared file exists on the
-// machine. Every other agent (Claude, GitHub Copilot, Droid, Windsurf, ...) honours it. Add an agent to
-// the case list below to hold it back, or remove one to roll the feature out to it.
+// switchesApply reports whether the ~/.checkmarx/cx-onboarding.properties scanner switches (and, through
+// thresholdApplies, the severity threshold) are honoured for this agent. Cursor and Gemini are
+// excluded for now: they keep scanning with ASCA / KICS / SCA even when the shared file exists on the
+// machine. Every other agent (Claude, GitHub Copilot, Droid, Windsurf, Codex, ...) honours it. Add an
+// agent to the case list below to hold it back, or remove one to roll the feature out to it.
 func switchesApply(agent agenthooks.AgentID) bool {
 	switch agent {
-	case agenthooks.AgentCursor, agenthooks.AgentGemini, agenthooks.AgentCodex:
+	case agenthooks.AgentCursor, agenthooks.AgentGemini:
 		return false
 	}
 	return true
 }
 
-// secretsApply reports whether the secret-detection guardrail runs for this agent. Cursor, Gemini and
-// Codex skip it entirely and keep the ASCA / KICS / SCA guardrails; every other agent runs it. It
+// secretsApply reports whether the secret-detection guardrail runs for this agent. Cursor and Gemini
+// skip it entirely and keep the ASCA / KICS / SCA guardrails; every other agent runs it. It
 // shares switchesApply's agent list so the two cannot drift apart.
 func secretsApply(agent agenthooks.AgentID) bool {
 	return switchesApply(agent)
@@ -355,21 +355,29 @@ func selfHealingOff(agent agenthooks.AgentID, hook string) bool {
 	return true
 }
 
+// thresholdApplies reports whether cx_severity_threshold is honoured for this agent: every agent
+// switchesApply covers. It is a separate function so an agent can be given the threshold only (without
+// the scanner switches and the secrets engine) by adding it here.
+func thresholdApplies(agent agenthooks.AgentID) bool {
+	return switchesApply(agent)
+}
+
 // defaultThresholdRank is the severity rank cx_severity_threshold falls back to when it is blank,
-// missing or invalid. Every agent switchesApply covers (Claude, Copilot, Droid, Windsurf) defaults to
-// high, so only high/critical findings still block until the developer configures a lower threshold.
+// missing or invalid. Every agent thresholdApplies covers (Claude, Copilot, Droid, Windsurf, Codex)
+// defaults to high, so only high/critical findings still block until the developer configures a lower
+// threshold.
 func defaultThresholdRank(agent agenthooks.AgentID) int {
-	if !switchesApply(agent) {
+	if !thresholdApplies(agent) {
 		return scannerconfig.RankLow
 	}
 	return scannerconfig.RankHigh
 }
 
-// belowThreshold is scannerconfig.BelowThreshold, limited to the agents the switches apply to. GitHub
+// belowThreshold is scannerconfig.BelowThreshold, limited to the agents the threshold applies to. GitHub
 // Copilot inside VS Code has no threshold setting, so it uses the IDE file's threshold, defaulting per
 // defaultThresholdRank when unset.
 func belowThreshold(agent agenthooks.AgentID, severity string) bool {
-	if !switchesApply(agent) {
+	if !thresholdApplies(agent) {
 		return false
 	}
 	defaultRank := defaultThresholdRank(agent)
