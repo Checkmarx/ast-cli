@@ -169,8 +169,8 @@ func cxBeforeFileEdit(ev agenthooks.FileEditEvent) agenthooks.FileEditVerdict {
 	// Each engine below is skipped (not just its verdict ignored) when the developer switched it off in
 	// ~/.checkmarx/cx-onboarding.properties; an unreadable config leaves every engine on.
 	// cx_severity_threshold (same file): a deny whose highest severity is below the threshold is let
-	// through for ASCA, KICS, SCA and secrets. Malicious packages and an unknown severity
-	// are never relaxed. A blank or invalid threshold means low (nothing filtered).
+	// through for ASCA, KICS, SCA and secrets. Malicious packages and an empty or unexpected severity
+	// are never relaxed; an unrated (None/Unknown) severity is always let through, low threshold included. A blank or invalid threshold means low (nothing filtered).
 	if scannerOn(ev.Agent, scannerconfig.ASCA) {
 		if blocked, reason, context, severity := asca.ScanFileEdit(&ev, telemetryWrapper, agent); blocked && !belowThreshold(ev.Agent, severity) {
 			sessiontally.Add(ev.SessionID, engineAsca, 1, 1)
@@ -362,21 +362,21 @@ func logRemediationTelemetry(agent, engine, severity, sessionID, workDir, guidan
 }
 
 // switchesApply reports whether the ~/.checkmarx/cx-onboarding.properties scanner switches and severity
-// threshold are honoured for this agent. Claude, Cursor, Gemini and Codex are excluded for now: they keep
+// threshold are honoured for this agent. Cursor, Gemini and Codex are excluded for now: they keep
 // scanning with ASCA / KICS / SCA and blocking at any severity even when the shared file exists on the
-// machine. Every other agent (GitHub Copilot, Droid, Windsurf, ...) honours it. Add an agent to
+// machine. Every other agent (Claude, GitHub Copilot, Droid, Windsurf, ...) honours it. Add an agent to
 // the case list below to hold it back, or remove one to roll the feature out to it.
 func switchesApply(agent agenthooks.AgentID) bool {
 	switch agent {
-	case agenthooks.AgentClaude, agenthooks.AgentCursor, agenthooks.AgentGemini, agenthooks.AgentCodex:
+	case agenthooks.AgentCursor, agenthooks.AgentGemini, agenthooks.AgentCodex:
 		return false
 	default:
 		return true
 	}
 }
 
-// secretsApply reports whether the secret-detection guardrail runs for this agent. Claude, Cursor, Gemini
-// and Codex skip it entirely and keep the ASCA / KICS / SCA guardrails; every other agent runs it. It
+// secretsApply reports whether the secret-detection guardrail runs for this agent. Cursor, Gemini and
+// Codex skip it entirely and keep the ASCA / KICS / SCA guardrails; every other agent runs it. It
 // shares switchesApply's agent list so the two cannot drift apart.
 func secretsApply(agent agenthooks.AgentID) bool {
 	return switchesApply(agent)
@@ -407,16 +407,28 @@ func selfHealingOff(agent agenthooks.AgentID, hook string) bool {
 	return true
 }
 
+// defaultThresholdRank is the severity rank cx_severity_threshold falls back to when it is blank,
+// missing or invalid. Every agent switchesApply covers (Claude, Copilot, Droid, Windsurf) defaults to
+// high, so only high/critical findings still block until the developer configures a lower threshold.
+func defaultThresholdRank(agent agenthooks.AgentID) int {
+	if !switchesApply(agent) {
+		return scannerconfig.RankLow
+	}
+	return scannerconfig.RankHigh
+}
+
 // belowThreshold is scannerconfig.BelowThreshold, limited to the agents the switches apply to. GitHub
-// Copilot inside VS Code has no threshold setting, so it uses the IDE file's threshold, low when unset.
+// Copilot inside VS Code has no threshold setting, so it uses the IDE file's threshold, defaulting per
+// defaultThresholdRank when unset.
 func belowThreshold(agent agenthooks.AgentID, severity string) bool {
 	if !switchesApply(agent) {
 		return false
 	}
+	defaultRank := defaultThresholdRank(agent)
 	if agent == agenthooks.AgentCopilotCLI && hostenv.InVSCode() {
-		return scannerconfig.IDEBelowThreshold(severity)
+		return scannerconfig.IDEBelowThreshold(severity, defaultRank)
 	}
-	return scannerconfig.BelowThreshold(severity)
+	return scannerconfig.BelowThreshold(severity, defaultRank)
 }
 
 // agentToString converts agenthooks.AgentID enum to string representation for telemetry.

@@ -102,18 +102,18 @@ func TestScannerOn_VSCodeUsesIDEFile(t *testing.T) {
 	}
 }
 
-func TestBelowThreshold_VSCodeDefaultsToLow(t *testing.T) {
-	const cliHigh = "cx_severity_threshold=high\n"
+func TestBelowThreshold_VSCodeDefaultsToHigh(t *testing.T) {
+	const cliLow = "cx_severity_threshold=low\n"
 	cases := []struct {
 		name     string
 		root     string
 		ide, cli string
 		want     bool
 	}{
-		{"VS Code without a threshold blocks Medium (low)", rootVSCodeFromCLIInstall, "cx_schema_version=1\n", cliHigh, false},
-		{"VS Code without an IDE file blocks Medium (low)", rootVSCodeFromMarketplace, "", cliHigh, false},
-		{"VS Code honours a threshold in the IDE file", rootVSCodeFromCLIInstall, "cx_schema_version=1\n" + cliHigh, "", true},
-		{"terminal keeps the terminal threshold", rootCLI, "cx_schema_version=1\n", cliHigh, true},
+		{"VS Code without a threshold relaxes Medium (default high)", rootVSCodeFromCLIInstall, "cx_schema_version=1\n", "", true},
+		{"VS Code without an IDE file relaxes Medium (default high)", rootVSCodeFromMarketplace, "", "", true},
+		{"VS Code IDE file can still lower the threshold to low", rootVSCodeFromCLIInstall, "cx_schema_version=1\n" + cliLow, "", false},
+		{"terminal file is ignored by VS Code even when it sets low", rootVSCodeFromCLIInstall, "cx_schema_version=1\n", cliLow, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
