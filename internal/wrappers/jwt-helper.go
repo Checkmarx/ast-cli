@@ -1,6 +1,10 @@
 package wrappers
 
 import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
 	"os/user"
 	"strconv"
 	"strings"
@@ -13,6 +17,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/pkg/errors"
 	"github.com/spf13/viper"
+)
+
+const (
+	uuidLength       = 36
+	uniqueIDPartsCnt = 2
 )
 
 // JWTStruct model used to get all jwt fields
@@ -33,8 +42,24 @@ type JWTWrapper interface {
 	GetLicenseDetails() (licenseDetails map[string]string, err error)
 	IsAllowedEngine(engine string) (bool, error)
 	ExtractTenantFromToken() (tenant string, err error)
-	CheckPermissionByAccessToken(requiredPermission string) (permission bool, err error)
+	ExtractTenantIDFromToken() (tenantID string, err error)
+	CheckPermission(resourceID, action, resourceType string) (permission bool, err error)
 }
+
+// Resource types accepted when checking a permission.
+const (
+	PermissionResourceTypeGlobal      = "global"
+	PermissionResourceTypeProject     = "project"
+	PermissionResourceTypeApplication = "application"
+
+	tenantIDSeparator         = "::"
+	hasAccessPath             = "has-access"
+	hasAccessActionParam      = "action"
+	hasAccessResourceIDParam  = "resource-id"
+	hasAccessResourceTypeParm = "resource-type"
+)
+
+var sendPermissionRequest = SendHTTPRequest
 
 func NewJwtWrapper() JWTWrapper {
 	return &JWTStruct{}
@@ -185,19 +210,64 @@ func (*JWTStruct) ExtractTenantFromToken() (tenant string, err error) {
 	}
 	return jwtStruct.Tenant, nil
 }
-func (*JWTStruct) CheckPermissionByAccessToken(requiredPermission string) (hasPermission bool, err error) {
-	jwtStruct, err := getJwtStruct()
+
+// ExtractTenantIDFromToken returns the tenant id claim of the access token
+func (*JWTStruct) ExtractTenantIDFromToken() (tenantID string, err error) {
+	accessToken, err := GetAccessToken()
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	permission := false
-	for _, role := range jwtStruct.ASTRoles {
-		if role == requiredPermission {
-			permission = true
-			break
-		}
+	return GetTenantIDFromToken(accessToken)
+}
+
+// GetTenantIDFromToken returns the tenant id claim of the given token, without the realm prefix
+func GetTenantIDFromToken(accessToken string) (string, error) {
+	tenantID, err := ExtractFromTokenClaims(accessToken, tenantIDClaimKey)
+	if err != nil {
+		return "", err
 	}
-	return permission, nil
+	return normalizeTenantID(tenantID), nil
+}
+
+func normalizeTenantID(tenantID string) string {
+	if idx := strings.LastIndex(tenantID, tenantIDSeparator); idx >= 0 {
+		return tenantID[idx+len(tenantIDSeparator):]
+	}
+	return tenantID
+}
+
+// CheckPermission checks if the action is granted on the given resource
+func (*JWTStruct) CheckPermission(resourceID, action, resourceType string) (hasPermission bool, err error) {
+	resourceID = strings.TrimSpace(resourceID)
+	action = strings.TrimSpace(action)
+	resourceType = strings.TrimSpace(resourceType)
+	if resourceID == "" || action == "" || resourceType == "" {
+		return false, errors.Errorf("resource id, action and resource type are required to check permission")
+	}
+
+	query := url.Values{}
+	query.Set(hasAccessActionParam, action)
+	query.Set(hasAccessResourceIDParam, resourceID)
+	query.Set(hasAccessResourceTypeParm, resourceType)
+	path := fmt.Sprintf("%s/%s?%s", viper.GetString(commonParams.AccessManagementPathKey), hasAccessPath, query.Encode())
+
+	resp, err := sendPermissionRequest(http.MethodGet, path, nil, true, viper.GetUint(commonParams.ClientTimeoutKey))
+	if err != nil {
+		return false, errors.Wrapf(err, "failed to check permission '%s'", action)
+	}
+	defer func() {
+		_ = resp.Body.Close()
+	}()
+
+	if resp.StatusCode != http.StatusOK {
+		return false, errors.Errorf("failed to check permission '%s', status code: %d", action, resp.StatusCode)
+	}
+
+	var response HasAccessResponse
+	if err = json.NewDecoder(resp.Body).Decode(&response); err != nil {
+		return false, errors.Wrapf(err, "failed to parse permission response")
+	}
+	return response.HasAccess, nil
 }
 
 func GetUniqueID() string {
@@ -222,9 +292,11 @@ func GetUniqueID() string {
 
 	// Check if unique id is already set
 	uniqueID = viper.GetString(commonParams.UniqueIDConfigKey)
-	if uniqueID != "" {
+	if uniqueID != "" && isValidUniqueIDFormat(uniqueID) {
 		return uniqueID
 	}
+
+	logger.PrintIfVerbose("Existing unique ID invalid format, regenerating")
 
 	// Generate new unique id
 	currentUser, err := user.Current()
@@ -246,4 +318,41 @@ func GetUniqueID() string {
 		return ""
 	}
 	return uniqueID
+}
+
+func isValidUniqueIDFormat(uniqueID string) bool {
+	parts := strings.SplitN(uniqueID, "_", uniqueIDPartsCnt)
+	if len(parts) != uniqueIDPartsCnt {
+		return false
+	}
+
+	guid := parts[0]
+	storedUsername := parts[1]
+
+	if len(guid) != uuidLength {
+		return false
+	}
+
+	if _, err := uuid.Parse(guid); err != nil {
+		return false
+	}
+
+	return storedUsername != ""
+}
+
+// GetSessionID always generates a new session ID UUID, overwriting any existing value, and persists it to the config file.
+func GetSessionID() string {
+	sessionID := uuid.New().String()
+	viper.Set(commonParams.SessionIDConfigKey, sessionID)
+	configFilePath, err := configuration.GetConfigFilePath()
+	if err != nil {
+		logger.PrintIfVerbose("Failed to get config file path: " + err.Error())
+		return sessionID
+	}
+
+	err = configuration.SafeWriteSingleConfigKeyString(configFilePath, commonParams.SessionIDConfigKey, sessionID)
+	if err != nil {
+		logger.PrintIfVerbose("Failed to write session ID config: " + err.Error())
+	}
+	return sessionID
 }
