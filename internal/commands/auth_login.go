@@ -163,11 +163,11 @@ const (
 	browserAuthenticationFailed = "browser_authentication_failed"
 	apiKeyAuthenticationFailed  = "api_key_authentication_failed"
 
-	agentCopilotCLI = "Copilot-CLI"
-	agentClaudeCLI  = "Claude-CLI"
-	agentCursorCLI  = "Cursor-CLI"
-	agentGeminiCLI  = "Gemini-CLI"
-	agentCodexCLI   = "Codex-CLI"
+	agentCopilotCLI = "Copilot-cli"
+	agentClaudeCLI  = "Claude-cli"
+	agentCursorCLI  = "Cursor-cli"
+	agentGeminiCLI  = "Gemini-cli"
+	agentCodexCLI   = "Codex-cli"
 )
 
 const loginCredentialSaveFailed = "credential_save_failed"
@@ -289,7 +289,7 @@ func loginTelemetryData(cmd *cobra.Command, agent, authMethod string) (*wrappers
 		Agent:            agent,
 		AgentVersion:     agentVersion,
 		CxPluginVersion:  pluginVersion,
-		AIProvider:       strings.TrimSuffix(agent, "-CLI"),
+		AIProvider:       strings.TrimSuffix(agent, "-cli"),
 		AiAgentSessionId: agentSessionID,
 		PluginType:       "CLI",
 		UniqueID:         wrappers.GetUniqueID(),

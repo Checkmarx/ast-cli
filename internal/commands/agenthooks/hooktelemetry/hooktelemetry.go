@@ -30,9 +30,9 @@ import (
 
 const (
 	// StatusSuccess is the status sent for an event whose operation completed.
-	StatusSuccess = "Success"
+	StatusSuccess = "success"
 	// StatusFailure is the status of an operation that could not complete.
-	StatusFailure = "Failure"
+	StatusFailure = "failure"
 	// EngineOSS identifies dependency scan, remediation, and ignore events.
 	EngineOSS = "oss"
 	// RemediationModeSelfHealing marks a remediation driven by a hook deny (the agent fixes its own edit).
@@ -296,7 +296,7 @@ var pluginContextKeys = map[string]string{
 }
 
 // PluginContext reads the agent version, plugin version and plugin type that the Dev Assist plugin
-// for agent (a telemetry agent label such as Claude-CLI) last recorded. Commands the agent runs from
+// for agent (a telemetry agent label such as Claude-cli) last recorded. Commands the agent runs from
 // its own shell do not get them through the environment. Keys are agentVersion, cxPluginVersion and
 // pluginType; an unknown agent, a missing file, or an unsafe value yields no entry.
 func PluginContext(agent string) map[string]string {
@@ -337,7 +337,7 @@ type FailedLogin struct {
 }
 
 // QueueFailedLogin keeps a sign-in failure that cx could not send, usually because a signed-out cx has
-// no token to post with. The Dev Assist plugin for agent (a telemetry agent label such as Claude-CLI)
+// no token to post with. The Dev Assist plugin for agent (a telemetry agent label such as Claude-cli)
 // sends it after the next successful sign-in. Only the most recent failures are kept, and nothing is
 // written for an unknown agent or when the plugin's state directory does not exist.
 func QueueFailedLogin(agent string, failure FailedLogin) error {

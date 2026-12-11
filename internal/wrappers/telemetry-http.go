@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	commonParams "github.com/checkmarx/ast-cli/internal/params"
 	"github.com/pkg/errors"
@@ -28,8 +29,20 @@ func (r *TelemetryHTTPWrapper) ForAgentHooks() *TelemetryHTTPWrapper {
 	return &TelemetryHTTPWrapper{path: r.path, agentHooks: true}
 }
 
+// lowercaseTelemetryFields returns a copy of data whose status and engine are lowercase ("success",
+// "failure", "asca", "iac", ...), so every sender reports them in one spelling.
+func lowercaseTelemetryFields(data *DataForAITelemetry) *DataForAITelemetry {
+	if data == nil {
+		return nil
+	}
+	normalized := *data
+	normalized.Status = strings.ToLower(strings.TrimSpace(data.Status))
+	normalized.Engine = strings.ToLower(strings.TrimSpace(data.Engine))
+	return &normalized
+}
+
 func (r *TelemetryHTTPWrapper) SendAIDataToLog(data *DataForAITelemetry) error {
-	jsonBytes, err := json.Marshal(data)
+	jsonBytes, err := json.Marshal(lowercaseTelemetryFields(data))
 	if err != nil {
 		return err
 	}

@@ -261,11 +261,11 @@ func TestCompleteAuthLogin_TelemetryAgentAllowlist(t *testing.T) {
 		{name: "blank", agent: testLoginAgent(" ")},
 		{name: "default", agent: testLoginAgent("ASTCLI")},
 		{name: "other", agent: testLoginAgent("Copilot-VSCode")},
-		{name: "copilot", agent: testLoginAgent(" Copilot-CLI "), want: "Copilot-CLI"},
-		{name: "claude", agent: testLoginAgent("claude-cli"), want: "Claude-CLI"},
-		{name: "cursor", agent: testLoginAgent("cursor-cli"), want: "Cursor-CLI"},
-		{name: "gemini", agent: testLoginAgent("gemini-cli"), want: "Gemini-CLI"},
-		{name: "codex", agent: testLoginAgent("codex-cli"), want: "Codex-CLI"},
+		{name: "copilot", agent: testLoginAgent(" Copilot-cli "), want: "Copilot-cli"},
+		{name: "claude", agent: testLoginAgent("claude-cli"), want: "Claude-cli"},
+		{name: "cursor", agent: testLoginAgent("cursor-cli"), want: "Cursor-cli"},
+		{name: "gemini", agent: testLoginAgent("gemini-cli"), want: "Gemini-cli"},
+		{name: "codex", agent: testLoginAgent("codex-cli"), want: "Codex-cli"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) { runTelemetryAgentAllowlistCase(t, tc) })
@@ -327,7 +327,7 @@ func assertAuthenticationSuccessEvent(t *testing.T, data *wrappers.DataForAITele
 	t.Helper()
 	if data.Agent != want || data.Type != authenticationEventType ||
 		data.SubType != authenticationEventType || data.Status != hooktelemetry.StatusSuccess ||
-		data.StatusResult != "Authentication successful." || data.AIProvider+"-CLI" != want ||
+		data.StatusResult != "Authentication successful." || data.AIProvider+"-cli" != want ||
 		data.SessionID == "" || (*data.EventAttributes)["authMethod"] != "OAuth" {
 		t.Fatalf("unexpected authentication telemetry: %+v", data)
 	}
@@ -375,7 +375,7 @@ func TestLoginTelemetryData_PluginContextFallback(t *testing.T) {
 	}
 
 	cmd := newAuthLoginCommand(nil)
-	data, _ := loginTelemetryData(cmd, "Claude-CLI", "APIKey")
+	data, _ := loginTelemetryData(cmd, "Claude-cli", "APIKey")
 	if data.AgentVersion != "2.1.4" || data.CxPluginVersion != "1.0.5" {
 		t.Fatalf("context file should fill missing versions: %+v", data)
 	}
@@ -384,12 +384,12 @@ func TestLoginTelemetryData_PluginContextFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv(params.CxPluginVersionEnv, "8.8.8")
-	data, _ = loginTelemetryData(cmd, "Claude-CLI", "APIKey")
+	data, _ = loginTelemetryData(cmd, "Claude-cli", "APIKey")
 	if data.AgentVersion != "9.9.9" || data.CxPluginVersion != "8.8.8" {
 		t.Fatalf("flags and environment must win over the context file: %+v", data)
 	}
 
-	data, _ = loginTelemetryData(newAuthLoginCommand(nil), "Codex-CLI", "APIKey")
+	data, _ = loginTelemetryData(newAuthLoginCommand(nil), "Codex-cli", "APIKey")
 	if data.AgentVersion != "" {
 		t.Fatalf("another agent's context file must not be used: %+v", data)
 	}
@@ -543,7 +543,7 @@ func runLoginFailureTelemetryCase(t *testing.T, agent string) {
 
 func assertAPIKeyFailureEvent(t *testing.T, event *wrappers.DataForAITelemetry) {
 	t.Helper()
-	if event.Type != authenticationEventType || event.Agent != "Claude-CLI" || event.AIProvider != "Claude" ||
+	if event.Type != authenticationEventType || event.Agent != "Claude-cli" || event.AIProvider != "Claude" ||
 		event.Status != hooktelemetry.StatusFailure || event.SessionID != "" ||
 		!strings.HasPrefix(event.StatusResult, "Authentication failed. Reason: api_key_authentication_failed, Error Code: ") ||
 		(*event.EventAttributes)["reasonCode"] != apiKeyAuthenticationFailed ||

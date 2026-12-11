@@ -351,7 +351,7 @@ func TestAdditionalContext_EmitsProvenanceOptionalFlags(t *testing.T) {
 		{FileName: "billing.py", Line: 5, RuleID: 4059},
 	}
 	ctx := additionalContext("billing.py", "cx", findings, "", "Claude", "sess-123")
-	want := ` --optional-flags "aiProvider=Claude;agent=Claude-CLI;aiAgentSessionId=sess-123"`
+	want := ` --optional-flags "aiProvider=Claude;agent=Claude-cli;aiAgentSessionId=sess-123"`
 	if !strings.Contains(ctx, want) {
 		t.Errorf("expected provenance flags %q in ignore command, got %q", want, ctx)
 	}

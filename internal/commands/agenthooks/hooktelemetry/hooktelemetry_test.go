@@ -95,7 +95,7 @@ func TestLogScan(t *testing.T) {
 	assert.Equal(t, withFindings.APIVersion, APIVersionV2)
 	assert.Equal(t, withFindings.Engine, "Asca")
 	assert.Equal(t, withFindings.ScanType, "asca")
-	assert.Equal(t, withFindings.Agent, "Claude-CLI")
+	assert.Equal(t, withFindings.Agent, "Claude-cli")
 	assert.Equal(t, withFindings.AIProvider, "Claude")
 	assert.Equal(t, withFindings.TotalCount, 2)
 	assert.Equal(t, withFindings.ProblemSeverity, "High")
@@ -133,13 +133,13 @@ func TestPluginContext(t *testing.T) {
 	content := "CX_AGENT_VERSION=2026.11.3\nCX_PLUGIN_VERSION=1.0.4\nCX_PLUGIN_TYPE=CLI\nCX_OTHER=x\nCX_PLUGIN_TYPE_BAD=a b\n"
 	assert.NilError(t, os.WriteFile(filepath.Join(dir, pluginContextFile), []byte(content), 0o600))
 
-	got := PluginContext("Cursor-CLI")
+	got := PluginContext("Cursor-cli")
 	assert.DeepEqual(t, got, map[string]string{"agentVersion": "2026.11.3", "cxPluginVersion": "1.0.4", "pluginType": "CLI"})
-	assert.Equal(t, len(PluginContext("Claude-CLI")), 0, "no context file for this agent")
+	assert.Equal(t, len(PluginContext("Claude-cli")), 0, "no context file for this agent")
 	assert.Equal(t, len(PluginContext("Unknown")), 0)
 
 	assert.NilError(t, os.WriteFile(filepath.Join(dir, pluginContextFile), []byte("CX_AGENT_VERSION=1;rm\n"), 0o600))
-	assert.Equal(t, len(PluginContext("Cursor-CLI")), 0, "values outside the allowed character set are dropped")
+	assert.Equal(t, len(PluginContext("Cursor-cli")), 0, "values outside the allowed character set are dropped")
 }
 
 //nolint:goconst // test fixtures repeat values on purpose
@@ -150,7 +150,7 @@ func TestQueueFailedLogin(t *testing.T) {
 	dir := filepath.Join(home, ".checkmarx", "agent-logs", "claude")
 	path := filepath.Join(dir, failedLoginsFile)
 
-	assert.NilError(t, QueueFailedLogin("Claude-CLI", FailedLogin{Method: "APIKey", At: 1}))
+	assert.NilError(t, QueueFailedLogin("Claude-cli", FailedLogin{Method: "APIKey", At: 1}))
 	_, err := os.Stat(path)
 	assert.Assert(t, os.IsNotExist(err), "nothing is kept when the plugin has no state directory")
 
@@ -161,7 +161,7 @@ func TestQueueFailedLogin(t *testing.T) {
 
 	for at := 1; at <= 4; at++ {
 		failure := FailedLogin{Method: "APIKey", Reason: "api_key_authentication_failed", ErrorCode: errorCodeUnknown, At: float64(at)}
-		assert.NilError(t, QueueFailedLogin("Claude-CLI", failure))
+		assert.NilError(t, QueueFailedLogin("Claude-cli", failure))
 	}
 	raw, err := os.ReadFile(path)
 	assert.NilError(t, err)
@@ -172,7 +172,7 @@ func TestQueueFailedLogin(t *testing.T) {
 		"only the most recent failures are kept")
 
 	assert.NilError(t, os.WriteFile(path, []byte("not json"), 0o600))
-	assert.NilError(t, QueueFailedLogin("Claude-CLI", FailedLogin{Method: "OAuth", Reason: "browser_authentication_failed", ErrorCode: errorCodeUnknown, At: 5}))
+	assert.NilError(t, QueueFailedLogin("Claude-cli", FailedLogin{Method: "OAuth", Reason: "browser_authentication_failed", ErrorCode: errorCodeUnknown, At: 5}))
 	raw, err = os.ReadFile(path)
 	assert.NilError(t, err)
 	assert.Equal(t, string(raw), `[{"method":"OAuth","reason":"browser_authentication_failed","errorCode":"Unknown","at":5}]`,
@@ -245,7 +245,7 @@ func TestIgnoreFlags(t *testing.T) {
 
 	t.Setenv(params.AgentVersionEnv, "1;pluginType=unexpected")
 	t.Setenv(params.CxPluginVersionEnv, "")
-	assert.Equal(t, IgnoreFlags("Cursor", "invalid session"), " --optional-flags \"aiProvider=Cursor;agent=Cursor-CLI;pluginType=CLI\"")
+	assert.Equal(t, IgnoreFlags("Cursor", "invalid session"), " --optional-flags \"aiProvider=Cursor;agent=Cursor-cli;pluginType=CLI\"")
 	assert.Equal(t, IgnoreFlags("", ""), "")
 }
 
@@ -265,7 +265,7 @@ func TestLogScanFailure(t *testing.T) {
 	assert.Equal(t, event.APIVersion, "v2")
 	assert.Equal(t, event.TotalCount, 0)
 	assert.Equal(t, event.ProblemSeverity, "")
-	assert.Equal(t, event.Agent, "Copilot-CLI")
+	assert.Equal(t, event.Agent, "Copilot-cli")
 	assert.Equal(t, event.StatusResult, "Scan failed. Reason: scanner_timeout, Error Code: DeadlineExceeded")
 	assert.Equal(t, (*event.EventAttributes)["reasonCode"], "scanner_timeout")
 }

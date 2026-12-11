@@ -28,11 +28,11 @@ const VSCodeIntegrationID = "vscode-chat"
 // plugin from ~/.copilot/installed-plugins/, the terminal's folder, so PLUGIN_ROOT alone cannot tell.
 const pluginHostEnv = "CX_COPILOT_HOST"
 
-// agentVSCode is the telemetry agent label for GitHub Copilot inside VS Code. The terminal keeps "<agent>-CLI".
+// agentVSCode is the telemetry agent label for GitHub Copilot inside VS Code. The terminal keeps "<agent>-cli".
 const agentVSCode = "Copilot-VSCode"
 
-// cliAgentSuffix follows the analytics design's agent names (Claude-CLI, Copilot-CLI, Gemini-CLI, ...).
-const cliAgentSuffix = "-CLI"
+// cliAgentSuffix follows the analytics design's agent names (Claude-cli, Copilot-cli, Gemini-cli, ...).
+const cliAgentSuffix = "-cli"
 
 // PluginHost reports where this hook runs, from the PLUGIN_ROOT the host injected into the hook's
 // environment (cx inherits it from the plugin's hook script). VS Code always runs its own copy of the
@@ -76,7 +76,7 @@ func InVSCode() bool {
 }
 
 // TelemetryAgent is the telemetry `agent` value for an event from the given agent name: GitHub Copilot
-// inside VS Code is "Copilot-VSCode"; everything else is "<agent>-CLI".
+// inside VS Code is "Copilot-VSCode"; everything else is "<agent>-cli".
 func TelemetryAgent(agent string) string {
 	if agent != copilotAgent || !InVSCode() {
 		return agent + cliAgentSuffix

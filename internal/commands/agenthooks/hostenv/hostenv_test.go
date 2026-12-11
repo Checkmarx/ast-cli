@@ -80,13 +80,13 @@ func TestTelemetryAgent(t *testing.T) {
 	cases := []struct {
 		name, agent, root, want string
 	}{
-		{"terminal Copilot", copilotAgent, rootCLI, "Copilot-CLI"},
+		{"terminal Copilot", copilotAgent, rootCLI, "Copilot-cli"},
 		{"VS Code copy of a Copilot CLI install", copilotAgent, rootVSCodeFromCLIInstall, agentVSCode},
 		{"VS Code marketplace install", copilotAgent, rootVSCodeFromMarketplace, agentVSCode},
-		{"VS Code fork stays -CLI", copilotAgent, `C:\Users\u\AppData\Roaming\Windsurf\agentPlugins\x\1a`, "Copilot-CLI"},
-		{"no host signal stays -CLI", copilotAgent, "", "Copilot-CLI"},
-		{"other agents unchanged in VS Code", "Claude", rootVSCodeFromCLIInstall, "Claude-CLI"},
-		{"other agents unchanged", "Cursor", "", "Cursor-CLI"},
+		{"VS Code fork stays -cli", copilotAgent, `C:\Users\u\AppData\Roaming\Windsurf\agentPlugins\x\1a`, "Copilot-cli"},
+		{"no host signal stays -cli", copilotAgent, "", "Copilot-cli"},
+		{"other agents unchanged in VS Code", "Claude", rootVSCodeFromCLIInstall, "Claude-cli"},
+		{"other agents unchanged", "Cursor", "", "Cursor-cli"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

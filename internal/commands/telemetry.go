@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/MakeNowJust/heredoc"
+	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/hooktelemetry"
 	"github.com/checkmarx/ast-cli/internal/logger"
 	"github.com/checkmarx/ast-cli/internal/params"
 	"github.com/checkmarx/ast-cli/internal/wrappers"
@@ -15,7 +16,6 @@ import (
 const (
 	keyValuePairsSplit      = 2
 	authenticationEventType = "authentication"
-	telemetrySuccessStatus  = "success"
 )
 
 func NewTelemetryCommand(telemetryWrapper wrappers.TelemetryWrapper) *cobra.Command {
@@ -101,14 +101,19 @@ func runTelemetryAI(telemetryWrapper wrappers.TelemetryWrapper) func(*cobra.Comm
 		aiProvider, _ := cmd.Flags().GetString("ai-provider")
 		problemSeverity, _ := cmd.Flags().GetString("problem-severity")
 		eventType, _ := cmd.Flags().GetString("type")
+		eventType = strings.ToLower(strings.TrimSpace(eventType))
 		subType, _ := cmd.Flags().GetString("sub-type")
 		agent, _ := cmd.Flags().GetString("agent")
-		if eventType == authenticationEventType && strings.TrimSpace(agent) == "" {
+		agent = hooktelemetry.NormalizeAgent(agent)
+		if eventType == authenticationEventType && agent == "" {
 			return nil
 		}
 		engine, _ := cmd.Flags().GetString("engine")
+		engine = strings.ToLower(strings.TrimSpace(engine))
 		scanType, _ := cmd.Flags().GetString("scan-type")
+		scanType = strings.ToLower(strings.TrimSpace(scanType))
 		status, _ := cmd.Flags().GetString("status")
+		status = hooktelemetry.NormalizeStatus(status)
 		totalCount, _ := cmd.Flags().GetInt(params.TotalCountFlag)
 		statusResult, _ := cmd.Flags().GetString(params.StatusResultFlag)
 		agentVersion, _ := cmd.Flags().GetString(params.AgentVersionFlag)
@@ -121,7 +126,7 @@ func runTelemetryAI(telemetryWrapper wrappers.TelemetryWrapper) func(*cobra.Comm
 		uniqueID := wrappers.GetUniqueID()
 
 		var sessionID string
-		if eventType == authenticationEventType && status == telemetrySuccessStatus {
+		if eventType == authenticationEventType && status == hooktelemetry.StatusSuccess {
 			sessionID = wrappers.GetSessionID()
 		} else {
 			sessionID = viper.GetString(params.SessionIDConfigKey)

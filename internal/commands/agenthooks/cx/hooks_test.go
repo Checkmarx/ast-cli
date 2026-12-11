@@ -644,7 +644,7 @@ func TestLogRemediationTelemetry(t *testing.T) {
 			t.Fatalf("got %d calls, want 1", len(tel.calls))
 		}
 		got := tel.calls[0]
-		if got.AIProvider != "Cursor" || got.Agent != "Cursor-CLI" {
+		if got.AIProvider != "Cursor" || got.Agent != "Cursor-cli" {
 			t.Errorf("AIProvider/Agent = %q/%q", got.AIProvider, got.Agent)
 		}
 		if got.Engine != "Asca" || got.ScanType != "asca" {
@@ -985,7 +985,7 @@ func TestLogRemediationTelemetry_MissingGuidance(t *testing.T) {
 		t.Fatalf("got %d events, want 1", len(tel.calls))
 	}
 	event := tel.calls[0]
-	if event.Status != "Failure" || event.TotalCount != 0 ||
+	if event.Status != "failure" || event.TotalCount != 0 ||
 		event.StatusResult != "Remediation failed. Reason: remediation_instructions_missing, Error Code: None" ||
 		(*event.EventAttributes)["reasonCode"] != "remediation_instructions_missing" {
 		t.Fatalf("unexpected remediation failure: %+v", event)

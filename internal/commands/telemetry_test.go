@@ -158,3 +158,27 @@ func TestRunTelemetryAI_SendToLogSuccess(t *testing.T) {
 func TestTelemetryHelp(t *testing.T) {
 	execCmdNilAssertion(t, "help", "telemetry", "ai")
 }
+
+//nolint:goconst // test fixtures repeat values on purpose
+func TestRunTelemetryAI_NormalizesCase(t *testing.T) {
+	originalSessionID := viper.GetString(params.SessionIDConfigKey)
+	t.Cleanup(func() { viper.Set(params.SessionIDConfigKey, originalSessionID) })
+
+	var captured *wrappers.DataForAITelemetry
+	cmd := NewTelemetryCommand(mock.TelemetryMockWrapper{
+		CustomSendAIDataToLog: func(data *wrappers.DataForAITelemetry) error {
+			captured = data
+			return nil
+		},
+	})
+	cmd.SetOut(io.Discard)
+	cmd.SetArgs([]string{"ai", "--type", "Authentication", "--status", "SUCCESS", "--agent", "claude-cli", "--engine", "iac"})
+
+	assert.NilError(t, cmd.Execute())
+	assert.Assert(t, captured != nil, "expected telemetry data to be sent")
+	assert.Equal(t, captured.Type, "authentication")
+	assert.Equal(t, captured.Status, "success")
+	assert.Equal(t, captured.Agent, "Claude-cli")
+	assert.Equal(t, captured.Engine, "iac")
+	assert.Assert(t, captured.SessionID != "" && captured.SessionID != "existing-session", "a successful login starts a new session")
+}

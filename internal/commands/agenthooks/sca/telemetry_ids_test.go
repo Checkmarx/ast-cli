@@ -63,7 +63,7 @@ func TestLogScan_SendsDetectedCounts(t *testing.T) {
 		t.Fatalf("expected two scan events, got %d", len(sent))
 	}
 	d := sent[1]
-	if d.Type != "hooks-detect" || d.Engine != "oss" || d.ScanType != "oss" || d.Agent != "Claude-CLI" || d.TotalCount != 3 {
+	if d.Type != "hooks-detect" || d.Engine != "oss" || d.ScanType != "oss" || d.Agent != "Claude-cli" || d.TotalCount != 3 {
 		t.Fatalf("unexpected event: %+v", d)
 	}
 	if d.ProblemSeverity != "Critical" {
