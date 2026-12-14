@@ -7,11 +7,16 @@ import (
 
 	agenthooks "github.com/Checkmarx/ast-cx-hooks"
 	"github.com/Checkmarx/ast-cx-hooks/claude"
+	"github.com/Checkmarx/ast-cx-hooks/codex"
+	"github.com/Checkmarx/ast-cx-hooks/copilot"
+	"github.com/Checkmarx/ast-cx-hooks/copilotcli"
 	"github.com/Checkmarx/ast-cx-hooks/cursor"
+	"github.com/Checkmarx/ast-cx-hooks/gemini"
 	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/guardrails"
 	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/guardrails/asca"
 	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/guardrails/kics"
 	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/guardrails/secrets"
+	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/hooktelemetry"
 	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/hostenv"
 	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/sca"
 	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/scannerconfig"
@@ -20,14 +25,16 @@ import (
 	"github.com/checkmarx/ast-cli/internal/wrappers"
 )
 
-// canonical per-engine labels for the session summary (normalizes the legacy SCA/Oss split used by
-// the per-event remediation telemetry; ASCA already uses "Asca").
+// Canonical per-engine labels for the session summary.
 const (
 	engineAsca    = "Asca"
 	engineSca     = "Sca"
 	engineKics    = "Kics"
 	engineSecrets = "Secrets"
 )
+
+// remediationInstructionsMissing is the reason a remediation event reports when the hook had no guidance to give.
+const remediationInstructionsMissing = "remediation_instructions_missing"
 
 // scaScanner is the package-level SCA scanner used by the guardrail handlers.
 // It is set by RegisterGuardrails so the handlers (free functions registered
@@ -70,6 +77,27 @@ func sessionIDFromToolCall(ev *agenthooks.ToolCallEvent) string {
 	return ""
 }
 
+// telemetrySessionIDFromToolCall is the agent's session id for a ToolCall event, from every agent's raw
+// payload. Telemetry only: the session tally keeps sessionIDFromToolCall's bucket.
+func telemetrySessionIDFromToolCall(ev *agenthooks.ToolCallEvent) string {
+	switch e := ev.Raw.(type) {
+	case *claude.PreToolUseEvent:
+		return e.SessionID
+	case *cursor.ShellPreEvent:
+		return e.ConversationID
+	case *copilotcli.PreToolUseEvent:
+		return e.SessionID
+	case *copilot.PreToolUseEvent:
+		return e.SessionID
+	case *codex.PreToolUseEvent:
+		return e.SessionID
+	case *gemini.BeforeToolEvent:
+		return e.SessionID
+	default:
+		return ""
+	}
+}
+
 // cxBeforeToolCall gates shell execution against the organization's blacklist,
 // tool rules, and the SCA guardrail (malicious / vulnerable package installs).
 func cxBeforeToolCall(ev agenthooks.ToolCallEvent) agenthooks.ToolVerdict {
@@ -87,9 +115,10 @@ func cxBeforeToolCall(ev agenthooks.ToolCallEvent) agenthooks.ToolVerdict {
 	if scaScanner != nil && scannerOn(ev.Agent, scannerconfig.SCA) {
 		agent := agentToString(ev.Agent)
 		sid := sessionIDFromToolCall(&ev)
-		if finding, remediation, severity := scaScanner.CheckBashInstall(ev.Command, ev.WorkDir, agent, sid); finding != "" && !belowThreshold(ev.Agent, severity) {
+		telemetrySID := telemetrySessionIDFromToolCall(&ev)
+		if finding, remediation, severity := scaScanner.CheckBashInstall(ev.Command, ev.WorkDir, agent, telemetrySID); finding != "" && !belowThreshold(ev.Agent, severity) {
 			sessiontally.Add(sid, engineSca, 1, 1)
-			logRemediationTelemetry(agent, "SCA", severity, sid)
+			logRemediationTelemetry(agent, hooktelemetry.EngineOSS, severity, telemetrySID, ev.WorkDir, remediation)
 			return agenthooks.DenyWithContext(finding, remediation)
 		}
 	}
@@ -145,7 +174,7 @@ func cxBeforeFileEdit(ev agenthooks.FileEditEvent) agenthooks.FileEditVerdict {
 	if scannerOn(ev.Agent, scannerconfig.ASCA) {
 		if blocked, reason, context, severity := asca.ScanFileEdit(&ev, telemetryWrapper, agent); blocked && !belowThreshold(ev.Agent, severity) {
 			sessiontally.Add(ev.SessionID, engineAsca, 1, 1)
-			logRemediationTelemetry(agent, "Asca", severity, ev.SessionID)
+			logRemediationTelemetry(agent, "Asca", severity, ev.SessionID, ev.WorkDir, context)
 			return agenthooks.RejectEditWithContext(reason, context)
 		}
 	}
@@ -154,7 +183,7 @@ func cxBeforeFileEdit(ev agenthooks.FileEditEvent) agenthooks.FileEditVerdict {
 		blocked, reason, context, note, severity := kics.ScanFileEdit(&ev, kicsScanner, telemetryWrapper, agent)
 		if blocked && !belowThreshold(ev.Agent, severity) {
 			sessiontally.Add(ev.SessionID, engineKics, 1, 1)
-			logRemediationTelemetry(agent, "IaC", severity, ev.SessionID)
+			logRemediationTelemetry(agent, "IaC", severity, ev.SessionID, ev.WorkDir, context)
 			return agenthooks.RejectEditWithContext(reason, context)
 		}
 		kicsNote = note
@@ -163,7 +192,7 @@ func cxBeforeFileEdit(ev agenthooks.FileEditEvent) agenthooks.FileEditVerdict {
 		for _, diff := range ev.Changes {
 			if finding, remediation, severity := scaScanner.CheckManifestEdit(ev.FilePath, fullAfterContent(ev.FilePath, diff), ev.WorkDir, agent, ev.SessionID); finding != "" && !belowThreshold(ev.Agent, severity) {
 				sessiontally.Add(ev.SessionID, engineSca, 1, 1)
-				logRemediationTelemetry(agent, "Oss", severity, ev.SessionID)
+				logRemediationTelemetry(agent, hooktelemetry.EngineOSS, severity, ev.SessionID, ev.WorkDir, remediation)
 				return agenthooks.RejectEditWithContext(finding, remediation)
 			}
 		}
@@ -171,7 +200,7 @@ func cxBeforeFileEdit(ev agenthooks.FileEditEvent) agenthooks.FileEditVerdict {
 	if secretsScanner != nil && secretsApply(ev.Agent) && scannerOn(ev.Agent, scannerconfig.Secrets) {
 		if blocked, reason, context, severity := secrets.ScanFileEdit(&ev, secretsScanner, telemetryWrapper, agent); blocked && !belowThreshold(ev.Agent, severity) {
 			sessiontally.Add(ev.SessionID, engineSecrets, 1, 1)
-			logRemediationTelemetry(agent, "Secrets", severity, ev.SessionID)
+			logRemediationTelemetry(agent, "Secrets", severity, ev.SessionID, ev.WorkDir, context)
 			return agenthooks.RejectEditWithContext(reason, context)
 		}
 	}
@@ -265,7 +294,11 @@ func promptWorkspaceRoots(raw any) []string {
 // RegisterGuardrails wires the four guardrail handlers and instantiates the
 // SCA, KICS, and secret-detection scanners used by the Bash and FileEdit handlers.
 func RegisterGuardrails(jwt wrappers.JWTWrapper, ff wrappers.FeatureFlagsWrapper, rt wrappers.RealtimeScannerWrapper, tel wrappers.TelemetryWrapper) {
+	if transport, ok := tel.(*wrappers.TelemetryHTTPWrapper); ok {
+		tel = transport.ForAgentHooks()
+	}
 	scaScanner = sca.NewScanner(jwt, ff, rt)
+	scaScanner.Telemetry = tel
 	kicsScanner = kics.NewScanner(jwt, ff)
 	secretsScanner = secrets.NewScanner(jwt, ff)
 	telemetryWrapper = tel
@@ -288,11 +321,19 @@ func RegisterPassThrough() {
 }
 
 // logRemediationTelemetry sends telemetry when remediation context is delivered to the agent.
-func logRemediationTelemetry(agent, engine, severity, sessionID string) {
+func logRemediationTelemetry(agent, engine, severity, sessionID, workDir, guidance string) {
+	ids, count := hooktelemetry.TakeRemediationFindings()
 	if telemetryWrapper == nil {
 		return
 	}
 
+	attrs := wrappers.EventAttributes{"remediationMode": hooktelemetry.RemediationModeSelfHealing}
+	if ids != "" {
+		attrs["vulnerabilityId"] = ids
+	}
+	if sessionID != "" {
+		attrs["aiAgentSessionId"] = sessionID
+	}
 	telemetryData := &wrappers.DataForAITelemetry{
 		AIProvider:       agent,
 		Agent:            hostenv.TelemetryAgent(agent),
@@ -301,9 +342,19 @@ func logRemediationTelemetry(agent, engine, severity, sessionID string) {
 		UniqueID:         wrappers.GetUniqueID(),
 		Type:             "hooks-remediate",
 		SubType:          "fixWithAIAssist",
+		StatusResult:     hooktelemetry.RemediationSucceeded,
+		TotalCount:       count,
 		ProblemSeverity:  severity,
 		AiAgentSessionId: sessionID,
+		EventAttributes:  &attrs,
 	}
+	if strings.TrimSpace(guidance) == "" {
+		telemetryData.Status = hooktelemetry.StatusFailure
+		telemetryData.StatusResult = hooktelemetry.FailureResult("Remediation", remediationInstructionsMissing, hooktelemetry.ErrorCodeNone)
+		telemetryData.TotalCount = 0
+		attrs["reasonCode"] = remediationInstructionsMissing
+	}
+	hooktelemetry.Enrich(telemetryData, workDir)
 
 	if err := telemetryWrapper.SendAIDataToLog(telemetryData); err != nil {
 		// fail-open
@@ -319,8 +370,9 @@ func switchesApply(agent agenthooks.AgentID) bool {
 	switch agent {
 	case agenthooks.AgentCursor, agenthooks.AgentGemini:
 		return false
+	default:
+		return true
 	}
-	return true
 }
 
 // secretsApply reports whether the secret-detection guardrail runs for this agent. Cursor and Gemini

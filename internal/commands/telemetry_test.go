@@ -13,6 +13,7 @@ import (
 	"gotest.tools/assert"
 )
 
+//nolint:goconst // test fixtures repeat values on purpose
 func TestParseEventAttributes(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -47,6 +48,7 @@ func TestParseEventAttributes(t *testing.T) {
 	}
 }
 
+//nolint:goconst // test fixtures repeat values on purpose
 func TestRunTelemetryAI_PassesEventAttributesAndSessionID(t *testing.T) {
 	originalSessionID := viper.GetString(params.SessionIDConfigKey)
 	defer viper.Set(params.SessionIDConfigKey, originalSessionID)
@@ -79,6 +81,37 @@ func TestRunTelemetryAI_PassesEventAttributesAndSessionID(t *testing.T) {
 	})
 }
 
+//nolint:goconst // test fixtures repeat values on purpose
+func TestRunTelemetryAI_AuthenticationWithoutAgentSkipsSend(t *testing.T) {
+	originalSessionID := viper.GetString(params.SessionIDConfigKey)
+	t.Cleanup(func() { viper.Set(params.SessionIDConfigKey, originalSessionID) })
+	viper.Set(params.SessionIDConfigKey, "existing-session")
+
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{name: "omitted"},
+		{name: "blank", args: []string{"--agent", " "}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			called := false
+			cmd := NewTelemetryCommand(mock.TelemetryMockWrapper{
+				CustomSendAIDataToLog: func(_ *wrappers.DataForAITelemetry) error {
+					called = true
+					return nil
+				},
+			})
+			cmd.SetOut(io.Discard)
+			cmd.SetArgs(append([]string{"ai", "--type", "authentication", "--status", "success"}, tc.args...))
+
+			assert.NilError(t, cmd.Execute())
+			assert.Assert(t, !called, "authentication telemetry should be skipped")
+			assert.Equal(t, viper.GetString(params.SessionIDConfigKey), "existing-session")
+		})
+	}
+}
+
 func TestRunTelemetryAI_TypeAndSubTypePassThrough(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -104,7 +137,7 @@ func TestRunTelemetryAI_TypeAndSubTypePassThrough(t *testing.T) {
 
 			cmd := NewTelemetryCommand(telemetryWrapper)
 			cmd.SetOut(io.Discard)
-			cmd.SetArgs([]string{"ai", "--type", tt.eventType, "--sub-type", tt.subType, "--engine", "secrets"})
+			cmd.SetArgs([]string{"ai", "--type", tt.eventType, "--sub-type", tt.subType, "--engine", "secrets", "--agent", "Cursor"})
 			err := cmd.Execute()
 
 			assert.NilError(t, err)
@@ -124,4 +157,28 @@ func TestRunTelemetryAI_SendToLogSuccess(t *testing.T) {
 
 func TestTelemetryHelp(t *testing.T) {
 	execCmdNilAssertion(t, "help", "telemetry", "ai")
+}
+
+//nolint:goconst // test fixtures repeat values on purpose
+func TestRunTelemetryAI_NormalizesCase(t *testing.T) {
+	originalSessionID := viper.GetString(params.SessionIDConfigKey)
+	t.Cleanup(func() { viper.Set(params.SessionIDConfigKey, originalSessionID) })
+
+	var captured *wrappers.DataForAITelemetry
+	cmd := NewTelemetryCommand(mock.TelemetryMockWrapper{
+		CustomSendAIDataToLog: func(data *wrappers.DataForAITelemetry) error {
+			captured = data
+			return nil
+		},
+	})
+	cmd.SetOut(io.Discard)
+	cmd.SetArgs([]string{"ai", "--type", "Authentication", "--status", "SUCCESS", "--agent", "claude-cli", "--engine", "iac"})
+
+	assert.NilError(t, cmd.Execute())
+	assert.Assert(t, captured != nil, "expected telemetry data to be sent")
+	assert.Equal(t, captured.Type, "authentication")
+	assert.Equal(t, captured.Status, "success")
+	assert.Equal(t, captured.Agent, "Claude-cli")
+	assert.Equal(t, captured.Engine, "iac")
+	assert.Assert(t, captured.SessionID != "" && captured.SessionID != "existing-session", "a successful login starts a new session")
 }

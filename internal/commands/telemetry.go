@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/MakeNowJust/heredoc"
+	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/hooktelemetry"
 	"github.com/checkmarx/ast-cli/internal/logger"
 	"github.com/checkmarx/ast-cli/internal/params"
 	"github.com/checkmarx/ast-cli/internal/wrappers"
@@ -12,7 +13,10 @@ import (
 	"github.com/spf13/viper"
 )
 
-const keyValuePairsSplit = 2
+const (
+	keyValuePairsSplit      = 2
+	authenticationEventType = "authentication"
+)
 
 func NewTelemetryCommand(telemetryWrapper wrappers.TelemetryWrapper) *cobra.Command {
 	telemetryCmd := &cobra.Command{
@@ -45,7 +49,7 @@ func telemetryAISubCommand(telemetryAIWrapper wrappers.TelemetryWrapper) *cobra.
 	telemetryAICmd.PersistentFlags().String(params.TypeFlag, "", "Type")
 	telemetryAICmd.PersistentFlags().String(params.SubTypeFlag, "", "Sub Type")
 	telemetryAICmd.PersistentFlags().String(params.EngineFlag, "", "Engine")
-	telemetryAICmd.PersistentFlags().String(params.AgentFlag, "", "Agent")
+	telemetryAICmd.PersistentFlags().String(params.AgentFlag, "", "Agent (authentication telemetry is skipped when omitted)")
 	telemetryAICmd.PersistentFlags().String(params.ScanTypeFlag, "", "Scan Type")
 	telemetryAICmd.PersistentFlags().String(params.StatusFlag, "", "Status")
 	telemetryAICmd.PersistentFlags().String(params.StatusResultFlag, "", "Status Result")
@@ -97,11 +101,19 @@ func runTelemetryAI(telemetryWrapper wrappers.TelemetryWrapper) func(*cobra.Comm
 		aiProvider, _ := cmd.Flags().GetString("ai-provider")
 		problemSeverity, _ := cmd.Flags().GetString("problem-severity")
 		eventType, _ := cmd.Flags().GetString("type")
+		eventType = strings.ToLower(strings.TrimSpace(eventType))
 		subType, _ := cmd.Flags().GetString("sub-type")
 		agent, _ := cmd.Flags().GetString("agent")
+		agent = hooktelemetry.NormalizeAgent(agent)
+		if eventType == authenticationEventType && agent == "" {
+			return nil
+		}
 		engine, _ := cmd.Flags().GetString("engine")
+		engine = strings.ToLower(strings.TrimSpace(engine))
 		scanType, _ := cmd.Flags().GetString("scan-type")
+		scanType = strings.ToLower(strings.TrimSpace(scanType))
 		status, _ := cmd.Flags().GetString("status")
+		status = hooktelemetry.NormalizeStatus(status)
 		totalCount, _ := cmd.Flags().GetInt(params.TotalCountFlag)
 		statusResult, _ := cmd.Flags().GetString(params.StatusResultFlag)
 		agentVersion, _ := cmd.Flags().GetString(params.AgentVersionFlag)
@@ -114,7 +126,7 @@ func runTelemetryAI(telemetryWrapper wrappers.TelemetryWrapper) func(*cobra.Comm
 		uniqueID := wrappers.GetUniqueID()
 
 		var sessionID string
-		if eventType == "authentication" && status == "success" {
+		if eventType == authenticationEventType && status == hooktelemetry.StatusSuccess {
 			sessionID = wrappers.GetSessionID()
 		} else {
 			sessionID = viper.GetString(params.SessionIDConfigKey)
