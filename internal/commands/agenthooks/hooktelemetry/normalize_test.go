@@ -5,7 +5,7 @@ package hooktelemetry
 import "testing"
 
 func TestNormalizers(t *testing.T) {
-	for in, want := range map[string]string{"claude-cli": "Claude-cli", "CLAUDE-CLI": "Claude-cli", " Copilot ": "Copilot-cli",
+	for in, want := range map[string]string{"claude-cli": "Claude-cli", "CLAUDE-CLI": "Claude-cli", " " + "Copilot" + " ": "Copilot-cli",
 		"copilot-vscode": "Copilot-VSCode", "Gemini-Cli": "Gemini-cli", "other-agent": "other-agent", "": ""} {
 		if got := NormalizeAgent(in); got != want {
 			t.Errorf("NormalizeAgent(%q)=%q want %q", in, got, want)
