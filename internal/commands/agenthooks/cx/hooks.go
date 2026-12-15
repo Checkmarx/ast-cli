@@ -343,19 +343,23 @@ func scannerOn(agent agenthooks.AgentID, s scannerconfig.Scanner) bool {
 }
 
 // inVSCode reports whether this hook runs inside VS Code for the agents that have a VS Code mode: GitHub
-// Copilot (decided from PLUGIN_ROOT) and Claude Code (decided from the Claude Code environment). Every
-// other agent, and both agents in a terminal or a VS Code fork, are false and keep their existing behaviour.
+// Copilot (decided from PLUGIN_ROOT), Claude Code (decided from the Claude Code environment) and Codex
+// (decided from the host the Codex plugin passes in CX_CODEX_HOST, or Codex's originator variable). Every
+// other agent, and these agents in a terminal, JetBrains or another host, are false and keep their
+// existing behaviour.
 func inVSCode(agent agenthooks.AgentID) bool {
 	switch agent {
 	case agenthooks.AgentCopilotCLI:
 		return hostenv.InVSCode()
 	case agenthooks.AgentClaude:
 		return hostenv.ClaudeInVSCode()
+	case agenthooks.AgentCodex:
+		return hostenv.CodexInVSCode()
 	}
 	return false
 }
 
-// selfHealingOff reports whether this GitHub Copilot or Claude Code hook runs inside VS Code with Checkmarx
+// selfHealingOff reports whether this GitHub Copilot, Claude Code or Codex hook runs inside VS Code with Checkmarx
 // Self-Healing off. It is off by default: only a valid IDE file that turns cx_self_healing_enabled on (the
 // VS Code extension's "Enable Self-Healing" setting) keeps the scans running. The file-write scans stand
 // down without telemetry; shell commands, MCP calls and prompts are handled as before. The plugins' own
@@ -373,7 +377,9 @@ func selfHealingOff(agent agenthooks.AgentID, hook string) bool {
 // missing or invalid. Every agent switchesApply covers (Claude, Copilot, Droid, Windsurf) defaults to
 // high, so only high/critical findings still block until the developer configures a lower threshold.
 func defaultThresholdRank(agent agenthooks.AgentID) int {
-	if !switchesApply(agent) {
+	// Codex is held back from the terminal switches (switchesApply) but in VS Code it follows the IDE file,
+	// so it gets the same high default as Claude and Copilot there.
+	if !switchesApply(agent) && !inVSCode(agent) {
 		return scannerconfig.RankLow
 	}
 	return scannerconfig.RankHigh
