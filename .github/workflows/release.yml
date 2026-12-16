@@ -336,14 +336,4 @@ jobs:
   #    jira_product_name: ASTCLI
   #  secrets: inherit
 
-  # dispatch_auto_release:
-  #   name: Update Plugins With new Cli Version
-  #   if: inputs.dev == false && 1 == 0
-  #   #needs: notify
-  #   permissions:
-  #     contents: read # dispatch-workflow.yml itself declares `permissions: contents: read`
-  #   uses: Checkmarx/plugins-release-workflow/.github/workflows/dispatch-workflow.yml@d0ad5e1c4cf1edacf4d91c250c2b7a4a5478baab # main
-  #   with:
-  #     cli_version: ${{ inputs.tag }}
-  #   # dispatch-workflow.yml is a trusted first-party Checkmarx org workflow, not a fork/third-party target.
-  #   secrets: inherit # zizmor: ignore[secrets-inherit]
+  # Plugin updates run from update-dependent-plugins.yml, after the draft release is published.

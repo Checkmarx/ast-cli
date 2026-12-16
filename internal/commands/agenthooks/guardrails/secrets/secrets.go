@@ -4,7 +4,7 @@ import (
 	"os"
 
 	agenthooks "github.com/Checkmarx/ast-cx-hooks"
-	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/hostenv"
+	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/hooktelemetry"
 	"github.com/checkmarx/ast-cli/internal/logger"
 	"github.com/checkmarx/ast-cli/internal/services/realtimeengine/ignore"
 	"github.com/checkmarx/ast-cli/internal/services/realtimeengine/secretsrealtime"
@@ -35,7 +35,8 @@ func ScanFileEdit(ev *agenthooks.FileEditEvent, svc *Scanner, telemetryWrapper w
 		return false, "", "", ""
 	}
 
-	findingCount := 0
+	scanned := false
+	var severities []string
 	defer func() {
 		if r := recover(); r != nil {
 			logger.PrintfIfVerbose("secrets guardrail: recovered from panic, failing open: %v", r)
@@ -44,12 +45,13 @@ func ScanFileEdit(ev *agenthooks.FileEditEvent, svc *Scanner, telemetryWrapper w
 			context = ""
 			severity = ""
 		}
-		logSecretsTelemetry(telemetryWrapper, agent, ev.SessionID, findingCount)
+		if scanned {
+			hooktelemetry.LogScan(telemetryWrapper, agent, "Secrets", ev.SessionID, ev.WorkDir, severities)
+		}
 	}()
 
 	newContent, originalContent, ok := proposedContent(ev.FilePath, ev.Changes)
 	if !ok {
-		findingCount = 1
 		return true, provenanceTag() + " " + unresolvedEditReason, provenanceTag() + " " + unresolvedEditContext, ""
 	}
 	if newContent == "" {
@@ -59,10 +61,12 @@ func ScanFileEdit(ev *agenthooks.FileEditEvent, svc *Scanner, telemetryWrapper w
 	ignoreFilePath := existingIgnoreFilePath(ev.WorkDir)
 	newResults, err := svc.scan(ev.FilePath, newContent, ignoreFilePath)
 	if err != nil {
+		hooktelemetry.LogScanFailure(telemetryWrapper, agent, "Secrets", ev.SessionID, ev.WorkDir, err)
 		logger.PrintfIfVerbose("secrets guardrail: scan of proposed content failed, failing open: %v", err)
 		return false, "", "", ""
 	}
 	if len(newResults) == 0 {
+		scanned = true
 		return false, "", "", ""
 	}
 
@@ -70,22 +74,34 @@ func ScanFileEdit(ev *agenthooks.FileEditEvent, svc *Scanner, telemetryWrapper w
 	if originalContent != "" {
 		origResults, origErr := svc.scan(ev.FilePath, originalContent, ignoreFilePath)
 		if origErr != nil {
+			hooktelemetry.LogScanFailure(telemetryWrapper, agent, "Secrets", ev.SessionID, ev.WorkDir, origErr)
 			logger.PrintfIfVerbose("secrets guardrail: scan of original content failed, failing open: %v", origErr)
 			return false, "", "", ""
 		}
 		findings = NewFindings(origResults, newResults)
 		if len(findings) == 0 {
+			scanned = true
 			return false, "", "", ""
 		}
 	}
 
+	// Telemetry reports what was DETECTED; the threshold only decides what is denied.
+	detected := findings
+	scanned = true
+	for i := range detected {
+		severities = append(severities, detected[i].Severity)
+	}
 	findings = aboveThreshold(findings)
 	if len(findings) == 0 {
 		return false, "", "", ""
 	}
 
+	ids := make([]string, 0, len(findings))
+	for i := range findings {
+		ids = append(ids, findings[i].Title)
+	}
 	r, c := formatFindings(ev.FilePath, findings, ev.Agent, ev.WorkDir, ev.SessionID)
-	findingCount = len(findings)
+	hooktelemetry.SetRemediationFindings(ids, len(findings))
 	return true, r, c, highestSeverity(findings)
 }
 
@@ -114,28 +130,6 @@ func highestSeverity(findings []secretsrealtime.SecretsRealtimeResult) string {
 		}
 	}
 	return best
-}
-
-func logSecretsTelemetry(telemetryWrapper wrappers.TelemetryWrapper, agent, sessionID string, totalCount int) {
-	if telemetryWrapper == nil || totalCount == 0 {
-		return
-	}
-
-	telemetryData := &wrappers.DataForAITelemetry{
-		Agent:            hostenv.TelemetryAgent(agent),
-		AIProvider:       agent,
-		Engine:           "Secrets",
-		TotalCount:       totalCount,
-		UniqueID:         wrappers.GetUniqueID(),
-		Type:             "hooks-detect",
-		SubType:          "scan",
-		ScanType:         "secrets",
-		AiAgentSessionId: sessionID,
-	}
-
-	if err := telemetryWrapper.SendAIDataToLog(telemetryData); err != nil {
-		logger.PrintfIfVerbose("secrets guardrail: failed to send telemetry: %v", err)
-	}
 }
 
 // existingIgnoreFilePath returns the realtime ignore-file path anchored at workDir only

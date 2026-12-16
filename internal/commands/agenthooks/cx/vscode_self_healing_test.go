@@ -274,11 +274,14 @@ func TestScannerOnAndThreshold_CodexVSCodeUsesIDEFile(t *testing.T) {
 	if belowThreshold(agenthooks.AgentCodex, "Low") {
 		t.Error("IDE file threshold=low filters nothing")
 	}
-	// Outside VS Code Codex keeps today's behaviour: every scanner on, nothing below the threshold.
+	// Outside VS Code the IDE file is ignored: Codex follows the terminal file like every other agent.
 	resetHookGlobals(t)
-	useIDEConfig(t, ideKicsOff+ideLow, cliKicsOff)
+	useIDEConfig(t, ideLow, cliKicsOff)
 	useCodexHost(t, "jetbrains", "")
-	if !scannerOn(agenthooks.AgentCodex, scannerconfig.KICS) || belowThreshold(agenthooks.AgentCodex, "Low") {
-		t.Error("Codex outside VS Code must keep scanning at any severity")
+	if scannerOn(agenthooks.AgentCodex, scannerconfig.KICS) {
+		t.Error("terminal file switches KICS off for Codex outside VS Code")
+	}
+	if !belowThreshold(agenthooks.AgentCodex, "Low") {
+		t.Error("IDE threshold=low must not apply outside VS Code; the high default filters Low")
 	}
 }

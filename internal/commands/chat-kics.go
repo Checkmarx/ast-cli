@@ -3,7 +3,6 @@ package commands
 import (
 	"fmt"
 	"os"
-	"strings"
 
 	"github.com/Checkmarx/gen-ai-wrapper/pkg/message"
 	"github.com/Checkmarx/gen-ai-wrapper/pkg/role"
@@ -43,7 +42,6 @@ const FileErrorFormat = "It seems that %s is not available for AI Guided Remedia
 
 // chatModel model to use when calling the CheckmarxAI
 const checkmarxAiChatModel = "gpt-4"
-const tenantIDClaimKey = "tenant_id"
 const guidedRemediationFeatureNameKics = "cli-guided-remediation-kics"
 const guidedRemediationFeatureNameSast = "cli-guided-remediation-sast"
 
@@ -138,11 +136,7 @@ func getKicsConversationID(cmd *cobra.Command, chatConversationID string, statef
 }
 
 func getTenantID(customerToken string) string {
-	tenantID, _ := wrappers.ExtractFromTokenClaims(customerToken, tenantIDClaimKey)
-	// remove from tenant id all the string before ::
-	if strings.Contains(tenantID, "::") {
-		tenantID = tenantID[strings.LastIndex(tenantID, "::")+2:]
-	}
+	tenantID, _ := wrappers.GetTenantIDFromToken(customerToken)
 	return tenantID
 }
 
