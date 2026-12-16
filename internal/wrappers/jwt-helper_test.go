@@ -75,6 +75,7 @@ func TestGetEnabledEngines(t *testing.T) {
 	}
 }
 
+//nolint:goconst // test fixtures repeat values on purpose
 func TestGetUniqueID(t *testing.T) {
 	// Save original value and restore after test
 	originalID := viper.GetString(commonParams.UniqueIDConfigKey)
