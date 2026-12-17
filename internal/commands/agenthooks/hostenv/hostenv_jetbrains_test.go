@@ -9,7 +9,7 @@ import (
 // useJetBrainsEnv sets what a JetBrains IDE (and a terminal) put in Claude Code's environment; empty means "not set".
 func useJetBrainsEnv(t *testing.T, entrypoint, origin, emulator, termProgram string) {
 	t.Helper()
-	useClaudeHost(t, entrypoint, "")
+	useClaudeHost(t, entrypoint)
 	t.Setenv(jetBrainsChatOriginEnv, origin)
 	t.Setenv(jetBrainsTerminalEnv, emulator)
 	t.Setenv(termProgramEnv, termProgram)
@@ -51,34 +51,27 @@ func TestClaudeHost_JetBrains(t *testing.T) {
 
 func TestClaudeHost_VSCodeStillWinsOverLeakedJetBrainsVariables(t *testing.T) {
 	useJetBrainsEnv(t, "claude-vscode", "air-chat", "JetBrains-JediTerm", "")
-	t.Setenv(claudeExecPathEnv, execVSCode)
 	if got := ClaudeHost(); got != HostVSCode {
 		t.Fatalf("ClaudeHost() = %q, want %q", got, HostVSCode)
-	}
-	t.Setenv(claudeExecPathEnv, execCursor)
-	if got := ClaudeHost(); got != HostOther {
-		t.Fatalf("a fork with leaked JetBrains variables: ClaudeHost() = %q, want %q", got, HostOther)
 	}
 }
 
 func TestIDEHostFor(t *testing.T) {
 	cases := []struct {
-		name, agent, pluginRoot, entrypoint, execPath, origin, emulator, want string
+		name, agent, pluginRoot, entrypoint, origin, emulator, want string
 	}{
-		{"Claude in a JetBrains chat", "Claude", "", "sdk-ts", "", "air-chat", "", HostJetBrains},
-		{"Claude in a JetBrains terminal", "Claude", "", "cli", "", "", "JetBrains-JediTerm", HostJetBrains},
-		{"Claude in VS Code", "Claude", "", "claude-vscode", execVSCode, "", "", HostVSCode},
-		{"Copilot in VS Code", "Copilot", rootVSCodeFromMarketplace, "", "", "", "", HostVSCode},
-		{"standalone Claude CLI has no IDE", "Claude", "", "cli", "", "", "", ""},
-		{"a VS Code fork has no IDE", "Claude", "", "claude-vscode", execCursor, "", "", ""},
-		{"Copilot never follows JetBrains variables", "Copilot", rootCLI, "sdk-ts", "", "air-chat", "JetBrains-JediTerm", ""},
-		{"other agents have no IDE", "Cursor", "", "sdk-ts", "", "air-chat", "JetBrains-JediTerm", ""},
+		{"Claude in a JetBrains chat", "Claude", "", "sdk-ts", "air-chat", "", HostJetBrains},
+		{"Claude in a JetBrains terminal", "Claude", "", "cli", "", "JetBrains-JediTerm", HostJetBrains},
+		{"Claude in VS Code", "Claude", "", "claude-vscode", "", "", HostVSCode},
+		{"Copilot in VS Code", "Copilot", rootVSCodeFromMarketplace, "", "", "", HostVSCode},
+		{"standalone Claude CLI has no IDE", "Claude", "", "cli", "", "", ""},
+		{"Copilot never follows JetBrains variables", "Copilot", rootCLI, "sdk-ts", "air-chat", "JetBrains-JediTerm", ""},
+		{"other agents have no IDE", "Cursor", "", "sdk-ts", "air-chat", "JetBrains-JediTerm", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			useHost(t, tc.pluginRoot, "")
 			useJetBrainsEnv(t, tc.entrypoint, tc.origin, tc.emulator, "")
-			t.Setenv(claudeExecPathEnv, tc.execPath)
 			if got := IDEHostFor(tc.agent); got != tc.want {
 				t.Fatalf("IDEHostFor(%q) = %q, want %q", tc.agent, got, tc.want)
 			}

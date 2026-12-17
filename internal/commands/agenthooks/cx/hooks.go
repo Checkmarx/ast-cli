@@ -395,23 +395,30 @@ func scannerOn(agent agenthooks.AgentID, s scannerconfig.Scanner) bool {
 }
 
 // ideHost is the IDE whose onboarding file decides Self-Healing for this hook: hostenv.HostVSCode for GitHub
-// Copilot or Claude Code inside VS Code, hostenv.HostJetBrains for Claude Code inside a JetBrains IDE (its AI
-// chat or integrated terminal), and "" for everything else. A terminal CLI (the standalone `claude` included),
-// a VS Code fork and every other agent keep their existing behaviour and never read an IDE file.
+// Copilot, Claude Code or Codex inside VS Code, hostenv.HostJetBrains for Claude Code inside a JetBrains IDE
+// (its AI chat or integrated terminal), and "" for everything else. A terminal CLI (the standalone `claude`
+// or `codex` included), a VS Code fork and every other agent keep their existing behaviour and never read an
+// IDE file.
 func ideHost(agent agenthooks.AgentID) string {
 	switch agent {
 	case agenthooks.AgentCopilotCLI:
 		return hostenv.IDEHostFor("Copilot")
 	case agenthooks.AgentClaude:
 		return hostenv.IDEHostFor("Claude")
+	case agenthooks.AgentCodex:
+		if hostenv.CodexInVSCode() {
+			return hostenv.HostVSCode
+		}
+		return ""
+	default:
+		return ""
 	}
-	return ""
 }
 
-// selfHealingOff reports whether this GitHub Copilot or Claude Code hook runs inside an IDE (VS Code, or a
-// JetBrains IDE for Claude Code) with Checkmarx Self-Healing off. It is off by default: only that IDE's valid
-// state file turning cx_self_healing_enabled on (the IDE's "Enable Self-Healing" setting) keeps the scans
-// running. The file-write scans stand down without telemetry; shell commands, MCP calls and prompts are
+// selfHealingOff reports whether this GitHub Copilot, Claude Code or Codex hook runs inside an IDE (VS Code,
+// or a JetBrains IDE for Claude Code) with Checkmarx Self-Healing off. It is off by default: only that IDE's
+// valid state file turning cx_self_healing_enabled on (the IDE's "Enable Self-Healing" setting) keeps the
+// scans running. The file-write scans stand down without telemetry; shell commands, MCP calls and prompts are
 // handled as before. The plugins' own hook scripts already stop before running cx in that case; this covers
 // hooks that call cx directly. The terminal CLIs never read an IDE file.
 func selfHealingOff(agent agenthooks.AgentID, hook string) bool {
@@ -435,7 +442,7 @@ func thresholdApplies(agent agenthooks.AgentID) bool {
 // defaults to high, so only high/critical findings still block until the developer configures a lower
 // threshold.
 func defaultThresholdRank(agent agenthooks.AgentID) int {
-	if !thresholdApplies(agent) {
+	if !thresholdApplies(agent) && ideHost(agent) == "" {
 		return scannerconfig.RankLow
 	}
 	return scannerconfig.RankHigh
@@ -444,12 +451,12 @@ func defaultThresholdRank(agent agenthooks.AgentID) int {
 // belowThreshold is scannerconfig.BelowThreshold, limited to the agents the switches apply to. GitHub Copilot
 // and Claude Code inside an IDE use that IDE's threshold, defaulting per defaultThresholdRank when unset.
 func belowThreshold(agent agenthooks.AgentID, severity string) bool {
-	if !thresholdApplies(agent) {
-		return false
-	}
 	defaultRank := defaultThresholdRank(agent)
 	if host := ideHost(agent); host != "" {
 		return scannerconfig.IDEBelowThresholdFor(host, severity, defaultRank)
+	}
+	if !thresholdApplies(agent) {
+		return false
 	}
 	return scannerconfig.BelowThreshold(severity, defaultRank)
 }

@@ -34,11 +34,7 @@ var (
 
 func useJBHost(t *testing.T, h jbHost) {
 	t.Helper()
-	execPath := ""
-	if h.entrypoint == "claude-vscode" {
-		execPath = claudeExecVSCode
-	}
-	useClaudeHost(t, h.entrypoint, execPath)
+	useClaudeHost(t, h.entrypoint)
 	t.Setenv("IJ_MCP_LAUNCH_ORIGIN", h.origin)
 	t.Setenv("TERMINAL_EMULATOR", h.emulator)
 	t.Setenv("TERM_PROGRAM", h.termProgram)
