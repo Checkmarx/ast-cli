@@ -105,6 +105,7 @@ We appreciate feedback and contribution to the CLI! Before you get started, plea
 
 - [Checkmarx contribution guidelines](docs/contributing.md)
 - [Checkmarx Code of Conduct](docs/code_of_conduct.md)
+- Please open an issue and wait for it to be accepted before submitting a pull request.
 
 
 ## License
