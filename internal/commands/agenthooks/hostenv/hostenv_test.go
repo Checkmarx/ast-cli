@@ -19,6 +19,7 @@ func useHost(t *testing.T, pluginRoot, integrationID string) {
 	t.Setenv("GITHUB_COPILOT_INTEGRATION_ID", integrationID)
 	t.Setenv(pluginHostEnv, "")
 	useClaudeHost(t, "")
+	useCodexHost(t, "", "")
 }
 
 // useClaudeHost sets the environment Claude Code gives its hooks; an empty entrypoint means "not set".
@@ -129,16 +130,17 @@ func TestPluginHostFromPlugin(t *testing.T) {
 	}
 }
 
+//nolint:goconst // test fixtures repeat values on purpose
 func TestTelemetryAgent(t *testing.T) {
 	cases := []struct {
 		name, agent, root, want string
 	}{
-		{"terminal Copilot", "Copilot", rootCLI, "Copilot-cli"},
-		{"VS Code copy of a Copilot CLI install", "Copilot", rootVSCodeFromCLIInstall, "Copilot-VSCode"},
-		{"VS Code marketplace install", "Copilot", rootVSCodeFromMarketplace, "Copilot-VSCode"},
-		{"VS Code fork stays -cli", "Copilot", `C:\Users\u\AppData\Roaming\Windsurf\agentPlugins\x\1a`, "Copilot-cli"},
-		{"no host signal stays -cli", "Copilot", "", "Copilot-cli"},
-		{"Claude is not decided by Copilot's PLUGIN_ROOT", "Claude", rootVSCodeFromCLIInstall, "Claude-cli"},
+		{"terminal Copilot", copilotAgent, rootCLI, "Copilot-cli"},
+		{"VS Code copy of a Copilot CLI install", copilotAgent, rootVSCodeFromCLIInstall, agentVSCode},
+		{"VS Code marketplace install", copilotAgent, rootVSCodeFromMarketplace, agentVSCode},
+		{"VS Code fork stays -cli", copilotAgent, `C:\Users\u\AppData\Roaming\Windsurf\agentPlugins\x\1a`, "Copilot-cli"},
+		{"no host signal stays -cli", copilotAgent, "", "Copilot-cli"},
+		{"other agents unchanged in VS Code", "Claude", rootVSCodeFromCLIInstall, "Claude-cli"},
 		{"other agents unchanged", "Cursor", "", "Cursor-cli"},
 	}
 	for _, tc := range cases {
@@ -167,6 +169,70 @@ func TestTelemetryAgentClaude(t *testing.T) {
 			useClaudeHost(t, tc.entrypoint)
 			if got := TelemetryAgent(tc.agent); got != tc.want {
 				t.Fatalf("TelemetryAgent(%q) = %q, want %q", tc.agent, got, tc.want)
+			}
+		})
+	}
+}
+
+// useCodexHost sets the two signals a Codex hook can carry; an empty value means "not set".
+func useCodexHost(t *testing.T, pluginHost, originator string) {
+	t.Helper()
+	t.Setenv(codexHostEnv, pluginHost)
+	t.Setenv(codexOriginatorEnv, originator)
+}
+
+func TestCodexHost(t *testing.T) {
+	cases := []struct {
+		name, pluginHost, originator, want string
+	}{
+		{"nothing set is unknown", "", "", HostUnknown},
+		{"plugin says vscode", "vscode", "", HostVSCode},
+		{"plugin value is trimmed and case-insensitive", " VSCode ", "", HostVSCode},
+		{"plugin says jetbrains: not VS Code", "jetbrains", "", HostCLI},
+		{"plugin says cli: not VS Code", "cli", "", HostCLI},
+		{"plugin wins over the originator variable", "cli", "codex_vscode", HostCLI},
+		{"originator variable codex_vscode", "", "codex_vscode", HostVSCode},
+		{"originator variable is trimmed and case-insensitive", "", " Codex_VSCode ", HostVSCode},
+		{"another originator is not VS Code", "", "codex_exec", HostCLI},
+		{"JetBrains originator is not VS Code", "", "JetBrains.IntelliJ IDEA", HostCLI},
+		{"terminal Codex originator is not VS Code", "", "codex-tui", HostCLI},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			useCodexHost(t, tc.pluginHost, tc.originator)
+			if got := CodexHost(); got != tc.want {
+				t.Fatalf("CodexHost() = %q, want %q", got, tc.want)
+			}
+			if got, want := CodexInVSCode(), tc.want == HostVSCode; got != want {
+				t.Fatalf("CodexInVSCode() = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func TestInVSCodeForAndTelemetryAgentCodex(t *testing.T) {
+	cases := []struct {
+		name, agent, pluginHost, originator string
+		wantVSCode                          bool
+		wantLabel                           string
+	}{
+		{"Codex in VS Code (plugin host)", "Codex", "vscode", "", true, "Codex-VSCode"},
+		{"Codex in VS Code (originator)", "Codex", "", "codex_vscode", true, "Codex-VSCode"},
+		{"Codex in JetBrains", "Codex", "jetbrains", "", false, "Codex-cli"},
+		{"Codex with no host signal stays -cli", "Codex", "", "", false, "Codex-cli"},
+		{"Claude ignores the Codex signals", "Claude", "vscode", "codex_vscode", false, "Claude-cli"},
+		{"Copilot ignores the Codex signals", "Copilot", "vscode", "codex_vscode", false, "Copilot-cli"},
+		{"other agents ignore the Codex signals", "Cursor", "vscode", "codex_vscode", false, "Cursor-cli"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			useHost(t, "", "")
+			useCodexHost(t, tc.pluginHost, tc.originator)
+			if got := InVSCodeFor(tc.agent); got != tc.wantVSCode {
+				t.Fatalf("InVSCodeFor(%q) = %v, want %v", tc.agent, got, tc.wantVSCode)
+			}
+			if got := TelemetryAgent(tc.agent); got != tc.wantLabel {
+				t.Fatalf("TelemetryAgent(%q) = %q, want %q", tc.agent, got, tc.wantLabel)
 			}
 		})
 	}
