@@ -185,34 +185,31 @@ const codexAgent = "Codex"
 // agentCodexVSCode is the telemetry agent label for Codex inside VS Code. The terminal keeps "<agent>-cli".
 const agentCodexVSCode = "Codex-VSCode"
 
-// Where a Codex hook runs. Codex gives its hooks no documented client marker, so the host comes from two
-// undocumented signals, in this order:
-//
-//  1. CX_CODEX_HOST, set by the cx-devassist Codex plugin's hook scripts (hooks/cx_run.sh) after they read
-//     "originator" from the first line of the session rollout that the hook payload's transcript_path
-//     points to: "vscode" for the VS Code extension, anything else is not VS Code. The plugin does this
-//     because the hook payload that reaches cx carries no transcript path.
-//  2. CODEX_INTERNAL_ORIGINATOR_OVERRIDE, which the Codex VS Code extension sets to "codex_vscode" on the
-//     app-server it starts; hooks inherit it. The terminal Codex does not have it.
-//
-// PLUGIN_ROOT cannot tell the hosts apart (every Codex host runs the plugin from ~/.codex/plugins/cache),
-// and neither can "source" in the rollout (the terminal and IntelliJ report "vscode" too), TERM_PROGRAM or
-// VSCODE_* (the integrated terminal sets them). Both signals are internal to Codex and may change in a
-// release, so anything unrecognised is NOT VS Code and keeps today's behaviour (always scan).
+// agentCodexJetBrains is the telemetry agent label for Codex inside a JetBrains IDE.
+const agentCodexJetBrains = "Codex-JetBrains"
+
+// Codex host detection uses CX_CODEX_HOST (derived from rollout originator and
+// JetBrains markers for VS Code, JetBrains chat, or JetBrains terminal) or
+// CODEX_INTERNAL_ORIGINATOR_OVERRIDE (VS Code). Unknown hosts retain existing
+// scanning behaviour.
 const (
-	codexHostEnv          = "CX_CODEX_HOST"
-	codexOriginatorEnv    = "CODEX_INTERNAL_ORIGINATOR_OVERRIDE"
-	codexVSCodeOriginator = "codex_vscode"
+	codexHostEnv           = "CX_CODEX_HOST"
+	codexOriginatorEnv     = "CODEX_INTERNAL_ORIGINATOR_OVERRIDE"
+	codexVSCodeOriginator  = "codex_vscode"
+	codexJetBrainsChat     = "jetbrains-chat"
+	codexJetBrainsTerminal = "jetbrains-terminal"
 )
 
-// CodexHost reports where this Codex hook runs:
-//   - CX_CODEX_HOST "vscode": HostVSCode. Any other value: HostCLI (not VS Code).
-//   - else CODEX_INTERNAL_ORIGINATOR_OVERRIDE "codex_vscode": HostVSCode. Any other value: HostCLI.
-//   - neither set: HostUnknown (terminal behaviour applies).
+// CodexHost identifies VS Code and JetBrains (chat or terminal) via CX_CODEX_HOST,
+// falling back to CODEX_INTERNAL_ORIGINATOR_OVERRIDE for VS Code. Unknown values
+// map to HostCLI; if neither is set, HostUnknown preserves terminal behaviour.
 func CodexHost() string {
 	if v := strings.ToLower(strings.TrimSpace(os.Getenv(codexHostEnv))); v != "" {
-		if v == HostVSCode {
+		switch v {
+		case HostVSCode:
 			return HostVSCode
+		case codexJetBrainsChat, codexJetBrainsTerminal:
+			return HostJetBrains
 		}
 		return HostCLI
 	}
@@ -230,6 +227,11 @@ func CodexInVSCode() bool {
 	return CodexHost() == HostVSCode
 }
 
+// CodexInJetBrains reports whether this Codex hook runs inside a JetBrains IDE (AI chat or terminal).
+func CodexInJetBrains() bool {
+	return CodexHost() == HostJetBrains
+}
+
 // InVSCodeFor reports whether a hook of the given agent name runs inside VS Code. Only GitHub Copilot,
 // Claude Code and Codex have a VS Code mode; every other agent is never in VS Code.
 func InVSCodeFor(agent string) bool {
@@ -245,10 +247,9 @@ func InVSCodeFor(agent string) bool {
 	}
 }
 
-// IDEHostFor is the IDE whose onboarding file decides Self-Healing for a hook of the given agent name:
-// HostVSCode for GitHub Copilot or Claude Code inside VS Code, HostJetBrains for Claude Code inside a
-// JetBrains IDE, and "" for everything else (a terminal CLI, a VS Code fork, every other agent),
-// which never read an IDE file and keep their existing behaviour.
+// IDEHostFor returns HostVSCode for Copilot, Claude Code or Codex in VS Code,
+// and HostJetBrains for Claude Code or Codex in JetBrains. Other agents,
+// standalone CLIs and VS Code forks retain existing behaviour.
 func IDEHostFor(agent string) string {
 	switch agent {
 	case copilotAgent:
@@ -257,6 +258,8 @@ func IDEHostFor(agent string) string {
 		}
 	case claudeAgent:
 		return ideHostOf(ClaudeHost())
+	case codexAgent:
+		return ideHostOf(CodexHost())
 	default:
 		return ""
 	}
@@ -279,11 +282,14 @@ const agentClaudeJetBrains = "Claude-JetBrains"
 
 // TelemetryAgent is the telemetry `agent` value for an event from the given agent name: GitHub Copilot
 // inside VS Code is "Copilot-VSCode", Claude Code inside VS Code is "Claude-VSCode", Codex inside VS Code
-// is "Codex-VSCode", Claude Code inside a JetBrains IDE is "Claude-JetBrains"; everything else keeps
-// "<agent>-cli".
+// is "Codex-VSCode", Claude Code inside a JetBrains IDE is "Claude-JetBrains", Codex inside a JetBrains IDE
+// is "Codex-JetBrains"; everything else keeps "<agent>-cli".
 func TelemetryAgent(agent string) string {
 	if agent == claudeAgent && ClaudeInJetBrains() {
 		return agentClaudeJetBrains
+	}
+	if agent == codexAgent && CodexInJetBrains() {
+		return agentCodexJetBrains
 	}
 	if !InVSCodeFor(agent) {
 		return agent + cliAgentSuffix

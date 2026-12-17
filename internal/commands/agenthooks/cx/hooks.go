@@ -394,11 +394,9 @@ func scannerOn(agent agenthooks.AgentID, s scannerconfig.Scanner) bool {
 	return scannerconfig.Enabled(s)
 }
 
-// ideHost is the IDE whose onboarding file decides Self-Healing for this hook: hostenv.HostVSCode for GitHub
-// Copilot, Claude Code or Codex inside VS Code, hostenv.HostJetBrains for Claude Code inside a JetBrains IDE
-// (its AI chat or integrated terminal), and "" for everything else. A terminal CLI (the standalone `claude`
-// or `codex` included), a VS Code fork and every other agent keep their existing behaviour and never read an
-// IDE file.
+// ideHost identifies the IDE configuration used for Self-Healing. Only supported
+// VS Code and JetBrains integrations read IDE-specific onboarding files;
+// standalone CLIs, VS Code forks, and other agents retain their existing behavior.
 func ideHost(agent agenthooks.AgentID) string {
 	switch agent {
 	case agenthooks.AgentCopilotCLI:
@@ -406,21 +404,14 @@ func ideHost(agent agenthooks.AgentID) string {
 	case agenthooks.AgentClaude:
 		return hostenv.IDEHostFor("Claude")
 	case agenthooks.AgentCodex:
-		if hostenv.CodexInVSCode() {
-			return hostenv.HostVSCode
-		}
-		return ""
+		return hostenv.IDEHostFor("Codex")
 	default:
 		return ""
 	}
 }
 
-// selfHealingOff reports whether this GitHub Copilot, Claude Code or Codex hook runs inside an IDE (VS Code,
-// or a JetBrains IDE for Claude Code) with Checkmarx Self-Healing off. It is off by default: only that IDE's
-// valid state file turning cx_self_healing_enabled on (the IDE's "Enable Self-Healing" setting) keeps the
-// scans running. The file-write scans stand down without telemetry; shell commands, MCP calls and prompts are
-// handled as before. The plugins' own hook scripts already stop before running cx in that case; this covers
-// hooks that call cx directly. The terminal CLIs never read an IDE file.
+// selfHealingOff reports whether to skip IDE file-write scans when Self-Healing is disabled.
+// Missing or invalid IDE configuration defaults to off; standalone CLI and non-file-write operations are unaffected.
 func selfHealingOff(agent agenthooks.AgentID, hook string) bool {
 	host := ideHost(agent)
 	if host == "" || scannerconfig.SelfHealingEnabledFor(host) {
