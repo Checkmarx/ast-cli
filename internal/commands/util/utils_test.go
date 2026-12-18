@@ -2,13 +2,18 @@ package util
 
 import (
 	"archive/zip"
+	"bytes"
+	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/checkmarx/ast-cli/internal/params"
 	"github.com/checkmarx/ast-cli/internal/wrappers/mock"
 	"github.com/checkmarx/ast-cli/internal/wrappers/utils"
+	"github.com/spf13/viper"
 	"gotest.tools/assert"
 )
 
@@ -302,6 +307,66 @@ func TestIsDirOrSymLinkToDir_SymLinkToFile(t *testing.T) {
 
 	isDir := IsDirOrSymLinkToDir(parentDir, fileInfo)
 	assert.Assert(t, !isDir, "Symlink to file should return false")
+}
+
+// TestIsDirOrSymLinkToDir_DanglingSymlinkIsQuiet covers a relative alias whose
+// target is missing. Preparing a scan zip used to print "Error getting target info".
+func TestIsDirOrSymLinkToDir_DanglingSymlinkIsQuiet(t *testing.T) {
+	parent := t.TempDir()
+	linkPath := filepath.Join(parent, "testalias")
+	err := os.Symlink("../jiti/bin/jiti.js", linkPath)
+	if err != nil {
+		t.Skip("Symlinks not available on this system")
+	}
+
+	fileInfo, err := os.Lstat(linkPath)
+	assert.NilError(t, err)
+
+	r, w, err := os.Pipe()
+	assert.NilError(t, err)
+	old := os.Stdout
+	os.Stdout = w
+	defer func() {
+		os.Stdout = old
+		_ = w.Close()
+		_ = r.Close()
+	}()
+
+	isDir := IsDirOrSymLinkToDir(parent, fileInfo)
+	assert.NilError(t, w.Close())
+
+	out, err := io.ReadAll(r)
+	assert.NilError(t, err)
+	assert.Assert(t, !isDir, "Dangling symlink should not be treated as a directory")
+	assert.Equal(t, string(out), "", "dangling symlink should stay quiet")
+}
+
+// TestIsDirOrSymLinkToDir_DanglingSymlinkVerboseLog checks that the missing
+// target is still reported when verbose logging is enabled.
+func TestIsDirOrSymLinkToDir_DanglingSymlinkVerboseLog(t *testing.T) {
+	parent := t.TempDir()
+	linkPath := filepath.Join(parent, "testalias")
+	err := os.Symlink("../jiti/bin/jiti.js", linkPath)
+	if err != nil {
+		t.Skip("Symlinks not available on this system")
+	}
+
+	fileInfo, err := os.Lstat(linkPath)
+	assert.NilError(t, err)
+
+	var logs bytes.Buffer
+	oldOutput := log.Writer()
+	oldDebug := viper.GetBool(params.DebugFlag)
+	log.SetOutput(&logs)
+	viper.Set(params.DebugFlag, true)
+	defer func() {
+		log.SetOutput(oldOutput)
+		viper.Set(params.DebugFlag, oldDebug)
+	}()
+
+	assert.Assert(t, !IsDirOrSymLinkToDir(parent, fileInfo))
+	assert.Assert(t, strings.Contains(logs.String(), "Error getting target info"),
+		"verbose log should report the missing target, got %q", logs.String())
 }
 
 // TestIsGitURL_Extended tests more Git URL variations
