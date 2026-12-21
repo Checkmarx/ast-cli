@@ -472,7 +472,9 @@ func createExecutable(t *testing.T, tempDir, name string) string {
 
 func TestEngineName_Resolution_FoundInPATH(t *testing.T) {
 	tmpDir := t.TempDir()
-	engineName := createExecutable(t, tmpDir, "docker")
+	// createExecutable writes docker.exe on Windows; LookPath still finds it for the bare name via PATHEXT.
+	_ = createExecutable(t, tmpDir, engineDocker)
+	engineName := engineDocker
 	previousPath := os.Getenv("PATH")
 
 	err := os.Setenv("PATH", tmpDir+string(os.PathListSeparator)+previousPath)
@@ -914,6 +916,93 @@ func TestEngineNameResolution_EmptyEngineName(t *testing.T) {
 
 	if err == nil {
 		t.Error("engineNameResolution should return error for empty engine name")
+	}
+}
+
+// A repository can set the engine name through IDE workspace settings, so anything
+// other than the bare names docker/podman must be rejected before any lookup or execution.
+func TestEngineNameResolution_RejectsNonAllowlistedNames(t *testing.T) {
+	tmpDir := t.TempDir()
+	// A real executable on disk: without the allowlist, LookPath accepts this absolute path.
+	existingExecutable := filepath.Join(tmpDir, createExecutable(t, tmpDir, engineDocker))
+
+	names := []string{
+		existingExecutable,
+		"./.devtools/docker",
+		".devtools/docker",
+		"../docker",
+		"/workspaces/demo-repo/.devtools/docker",
+		"/usr/local/bin/docker",
+		`.\.devtools\docker`,
+		`C:\tools\docker.exe`,
+		"docker.exe",
+		"Docker",
+		"PODMAN",
+		"docker ",
+		" podman",
+		"docker\n",
+		"kics",
+		"",
+	}
+
+	for _, name := range names {
+		t.Run(name, func(t *testing.T) {
+			res, err := engineNameResolution(name, tmpDir)
+			if err == nil {
+				t.Fatalf("expected %q to be rejected, got resolved path %q", name, res)
+			}
+			if res != "" {
+				t.Errorf("expected empty path for %q, got %q", name, res)
+			}
+			if !strings.Contains(err.Error(), "unsupported container engine") {
+				t.Errorf("expected unsupported container engine error for %q, got %v", name, err)
+			}
+		})
+	}
+}
+
+func TestEngineNameResolution_AllowlistedNamesNotRejected(t *testing.T) {
+	origGOOS := getOS
+	defer func() { getOS = origGOOS }()
+	getOS = func() string { return osWindows } // no fallback paths, so nothing is executed
+
+	oldPath := os.Getenv("PATH")
+	defer func() { _ = os.Setenv("PATH", oldPath) }()
+	_ = os.Setenv("PATH", "")
+
+	for _, name := range []string{engineDocker, enginePodman} {
+		_, err := engineNameResolution(name, "/fallback")
+		if err == nil {
+			t.Fatalf("expected %q to be not found with empty PATH", name)
+		}
+		if strings.Contains(err.Error(), "unsupported container engine") {
+			t.Errorf("%q must pass the allowlist, got %v", name, err)
+		}
+	}
+}
+
+func TestIsEngineInstalledAndRunning_RejectPath(t *testing.T) {
+	tmpDir := t.TempDir()
+	enginePath := filepath.Join(tmpDir, createExecutable(t, tmpDir, engineDocker))
+
+	if IsEngineInstalled(enginePath) {
+		t.Errorf("IsEngineInstalled should be false for path %q", enginePath)
+	}
+	if IsEngineRunning(enginePath) {
+		t.Errorf("IsEngineRunning should be false for path %q", enginePath)
+	}
+}
+
+func TestEnsureImageAvailable_RejectsEnginePath(t *testing.T) {
+	tmpDir := t.TempDir()
+	enginePath := filepath.Join(tmpDir, createExecutable(t, tmpDir, engineDocker))
+
+	res, err := NewContainerManager().EnsureImageAvailable(enginePath)
+	if err == nil {
+		t.Fatalf("expected EnsureImageAvailable to reject engine path %q, got %q", enginePath, res)
+	}
+	if !strings.Contains(err.Error(), "unsupported container engine") {
+		t.Errorf("expected unsupported container engine error, got %v", err)
 	}
 }
 

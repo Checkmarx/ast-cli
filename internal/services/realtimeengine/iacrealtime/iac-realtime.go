@@ -151,6 +151,12 @@ func (svc *IacRealtimeService) validateFilePath(filePath string) error {
 }
 
 func engineNameResolution(engineName, fallBackDir string) (string, error) {
+	// The engine name reaches us from IDE settings that a repository can set.
+	// Only bare docker/podman are valid; never resolve a path.
+	if engineName != engineDocker && engineName != enginePodman {
+		return "", errors.Errorf("unsupported container engine %q: expected %q or %q", engineName, engineDocker, enginePodman)
+	}
+
 	// First, try to find the engine in PATH (works when launched from terminal)
 	if _, err := exec.LookPath(engineName); err == nil {
 		return engineName, nil
