@@ -1725,9 +1725,11 @@ func compressFolder(
 
 	// The size limit applies to files matched by the default filter or --file-include, unless --skip-default-filter is set.
 	applySizeLimit := !skipDefaultFilter
+	// Build output directories (target, dist, bin/obj ...) are excluded by default, together with the other default filters.
+	excludeBuildOutput := !skipDefaultFilter
 
 	// First check if the directory is empty or all files are filtered out
-	isEmpty, err := isDirEmpty(sourceDir, excludeFilters, includeFilters, applySizeLimit, antMatcher)
+	isEmpty, err := isDirEmpty(sourceDir, excludeFilters, includeFilters, applySizeLimit, antMatcher, excludeBuildOutput)
 	if err != nil {
 		return "", err
 	}
@@ -1745,7 +1747,7 @@ func compressFolder(
 		}
 	} else {
 		// Add directory files normally
-		err = addDirFiles(zipWriter, "", sourceDir, excludeFilters, includeFilters, applySizeLimit, antMatcher, excludeGitFolder)
+		err = addDirFiles(zipWriter, "", sourceDir, excludeFilters, includeFilters, applySizeLimit, antMatcher, excludeGitFolder, excludeBuildOutput)
 		if err != nil {
 			return "", err
 		}
@@ -1785,7 +1787,13 @@ func isSingleContainerScanTriggered() bool {
 
 // isDirEmpty checks if a directory is empty or if all files are filtered out. When the only matching files are over
 // the size limit, they are logged here, because addDirFiles (which logs them otherwise) does not run for an empty folder.
-func isDirEmpty(dir string, excludeFilters, includeFilters []string, applySizeLimit bool, antMatcher filtering.Matcher) (bool, error) {
+func isDirEmpty(
+	dir string,
+	excludeFilters, includeFilters []string,
+	applySizeLimit bool,
+	antMatcher filtering.Matcher,
+	excludeBuildOutput bool,
+) (bool, error) {
 	empty := true
 	type oversizedFile struct {
 		path string
@@ -1811,6 +1819,9 @@ func isDirEmpty(dir string, excludeFilters, includeFilters []string, applySizeLi
 		relPathSlash := filepath.ToSlash(relPath)
 
 		if info.IsDir() {
+			if excludeBuildOutput && isBuildOutputDir(filepath.Dir(path), info.Name()) {
+				return filepath.SkipDir
+			}
 			return pruneExcludedDir(info.Name(), relPathSlash, excludeFilters, antMatcher)
 		}
 
@@ -1940,7 +1951,7 @@ func addDirFiles(
 	filters, includeFilters []string,
 	applySizeLimit bool,
 	antMatcher filtering.Matcher,
-	excludeGitFolder bool,
+	excludeGitFolder, excludeBuildOutput bool,
 ) error {
 	fileEntries, err := os.ReadDir(parentDir)
 	if err != nil {
@@ -1954,7 +1965,8 @@ func addDirFiles(
 		}
 
 		if util.IsDirOrSymLinkToDir(parentDir, fileInfo) {
-			err = handleDir(zipWriter, baseDir, parentDir, filters, includeFilters, applySizeLimit, fileInfo, antMatcher, excludeGitFolder)
+			err = handleDir(zipWriter, baseDir, parentDir, filters, includeFilters, applySizeLimit, fileInfo, antMatcher,
+				excludeGitFolder, excludeBuildOutput)
 		} else {
 			err = handleFile(zipWriter, baseDir, parentDir, filters, includeFilters, applySizeLimit, fileInfo, antMatcher)
 		}
@@ -2028,7 +2040,7 @@ func handleDir(
 	applySizeLimit bool,
 	file fs.FileInfo,
 	antMatcher filtering.Matcher,
-	excludeGitFolder bool,
+	excludeGitFolder, excludeBuildOutput bool,
 ) error {
 	// Check if folder belongs to the disabled exclusions
 	if commonParams.DisabledExclusions[file.Name()] {
@@ -2052,6 +2064,12 @@ func handleDir(
 		return nil
 	}
 
+	// Build output directories (target, dist, bin/obj ...), confirmed by a marker file in the parent directory.
+	if excludeBuildOutput && isBuildOutputDir(parentDir, file.Name()) {
+		logger.PrintIfVerbose("Excluded (build output): " + parentDir + file.Name() + "/")
+		return nil
+	}
+
 	// Ant-style pattern exclusion with negation support.
 	// relPath is the forward-slash path from the source root.
 	relPath := filepath.ToSlash(baseDir + file.Name())
@@ -2067,7 +2085,7 @@ func handleDir(
 	}
 
 	newParent, newBase := GetNewParentAndBase(parentDir, file, baseDir)
-	return addDirFiles(zipWriter, newBase, newParent, filters, includeFilters, applySizeLimit, antMatcher, excludeGitFolder)
+	return addDirFiles(zipWriter, newBase, newParent, filters, includeFilters, applySizeLimit, antMatcher, excludeGitFolder, excludeBuildOutput)
 }
 
 func isDirFiltered(filename string, filters []string) (bool, error) {
