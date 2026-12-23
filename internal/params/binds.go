@@ -87,5 +87,7 @@ var EnvVarsBinds = []struct {
 	{DisableASCALatestVersionKey, DisableASCALatestVersionEnv, ""},
 	{DastEnvironmentsPathKey, DastEnvironmentsPathEnv, "api/dast/scans/environments"},
 	{ASCALocationKey, ASCALocationEnv, ""},
+	{ASCAEngineKey, ASCAEngineEnv, ""},
+	{ASCAVigilPortKey, ASCAVigilPortEnv, ""},
 	{OptionalFlagsKey, OptionalFlagsEnv, ""},
 }
