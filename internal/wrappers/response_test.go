@@ -7,6 +7,8 @@ import (
 	"testing"
 )
 
+const forbiddenStatusError = "response status code 403"
+
 func newResponse(status int, body string) *http.Response {
 	return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}
 }
@@ -31,7 +33,9 @@ func TestHandleScanCreateResponse_ForbiddenAndUnavailableReturnErrorModel(t *tes
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			scan, errorModel, err := handleScanCreateResponse(newResponse(tc.status, tc.body), nil)
+			resp := newResponse(tc.status, tc.body)
+			defer func() { _ = resp.Body.Close() }()
+			scan, errorModel, err := handleScanCreateResponse(resp, nil)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -47,18 +51,22 @@ func TestHandleScanCreateResponse_ForbiddenAndUnavailableReturnErrorModel(t *tes
 
 func TestHandleScanCreateResponse_ForbiddenWithoutErrorModelKeepsStatusError(t *testing.T) {
 	for _, body := range []string{"<html>Forbidden</html>", "", `{"other":"field"}`} {
-		scan, errorModel, err := handleScanCreateResponse(newResponse(http.StatusForbidden, body), nil)
+		resp := newResponse(http.StatusForbidden, body)
+		scan, errorModel, err := handleScanCreateResponse(resp, nil)
+		_ = resp.Body.Close()
 		if scan != nil || errorModel != nil {
 			t.Fatalf("body %q: expected only an error, got scan=%+v errorModel=%+v", body, scan, errorModel)
 		}
-		if err == nil || err.Error() != "response status code 403" {
+		if err == nil || err.Error() != forbiddenStatusError {
 			t.Fatalf("body %q: unexpected error: %v", body, err)
 		}
 	}
 }
 
 func TestHandleScanCreateResponse_CreatedIsParsed(t *testing.T) {
-	scan, errorModel, err := handleScanCreateResponse(newResponse(http.StatusCreated, `{"id":"scan-1"}`), nil)
+	resp := newResponse(http.StatusCreated, `{"id":"scan-1"}`)
+	defer func() { _ = resp.Body.Close() }()
+	scan, errorModel, err := handleScanCreateResponse(resp, nil)
 	if err != nil || errorModel != nil || scan == nil || scan.ID != "scan-1" {
 		t.Fatalf("unexpected result: scan=%+v errorModel=%+v err=%v", scan, errorModel, err)
 	}
@@ -67,11 +75,13 @@ func TestHandleScanCreateResponse_CreatedIsParsed(t *testing.T) {
 // Getting a scan is not changed: a 403 keeps the status code error, whatever the body says.
 func TestHandleScanResponseWithBody_ForbiddenIsUnchanged(t *testing.T) {
 	body := `{"message":"Checkmarx Credits license required to use Fusion","type":"ERROR","code":214}`
-	scan, errorModel, err := handleScanResponseWithBody(newResponse(http.StatusForbidden, body), nil, http.StatusOK)
+	resp := newResponse(http.StatusForbidden, body)
+	defer func() { _ = resp.Body.Close() }()
+	scan, errorModel, err := handleScanResponseWithBody(resp, nil, http.StatusOK)
 	if scan != nil || errorModel != nil {
 		t.Fatalf("expected only an error, got scan=%+v errorModel=%+v", scan, errorModel)
 	}
-	if err == nil || err.Error() != "response status code 403" {
+	if err == nil || err.Error() != forbiddenStatusError {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
