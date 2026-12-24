@@ -37,13 +37,14 @@ func TestEngineSelection(t *testing.T) {
 	}
 }
 
-func TestEngineParams_SameExecutableAndHost(t *testing.T) {
-	// Vigil ships under the Vorpal executable name and from the same whitelisted host.
+func TestEngineParams_SameSourceSeparateInstall(t *testing.T) {
+	// Both engines ship under the Vorpal executable name from the same download location.
 	assert.Equal(t, VigilParams.ExecutableFile, Params.ExecutableFile)
 	assert.Assert(t, strings.HasPrefix(Params.ExecutableFile, "vorpal_"))
-	for _, p := range []string{Params.DownloadURL, VigilParams.DownloadURL, VigilParams.HashDownloadURL, VigilParams.ArchiveChecksumDownloadURL} {
-		assert.Assert(t, strings.HasPrefix(p, "https://download.checkmarx.com/"), p)
-	}
-	assert.Assert(t, VigilParams.DownloadURL != Params.DownloadURL)
+	assert.Assert(t, strings.HasPrefix(Params.DownloadURL, "https://download.checkmarx.com/vorpal-binary/"), Params.DownloadURL)
+	assert.Equal(t, VigilParams.DownloadURL, Params.DownloadURL)
+	assert.Equal(t, VigilParams.HashDownloadURL, Params.HashDownloadURL)
+	assert.Equal(t, VigilParams.ArchiveChecksumDownloadURL, Params.ArchiveChecksumDownloadURL)
+	// Each engine keeps its own local install.
 	assert.Assert(t, VigilParams.WorkingDir() != Params.WorkingDir())
 }

@@ -15,10 +15,10 @@ const (
 )
 
 const (
-	// Both engines are served from the same, already whitelisted host.
+	// Both engines download from the same location: the team publishes either Vorpal or Vigil there.
+	// The engine toggle keeps a separate local install (working dir and port) for each.
 	vorpalBaseURL = "https://download.checkmarx.com/vorpal-binary/"
-	// TODO: confirm the Vigil publish path once its release pipeline uploads binaries.
-	vigilBaseURL = "https://download.checkmarx.com/vorpal-binary/v2/"
+	vigilBaseURL  = vorpalBaseURL
 
 	vorpalWorkingDir = "CxVorpal"
 	vigilWorkingDir  = "CxVigil"
