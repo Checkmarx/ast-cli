@@ -64,6 +64,21 @@ func handleScanResponseWithBody(resp *http.Response, err error,
 	}
 }
 
+// handleScanCreateResponse parses the response of a scan creation. The scans service explains a 403 or 503
+// rejection of a new scan in the body (e.g. a missing license), so it is returned as an error model; a body
+// that is not an error model (e.g. a gateway page) keeps the status code error. Every other response is
+// handled as by handleScanResponseWithBody. Only scan creation uses it, so no other 403 changes.
+func handleScanCreateResponse(resp *http.Response, err error) (*ScanResponseModel, *ErrorModel, error) {
+	if err == nil && (resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusServiceUnavailable) {
+		errorModel := ErrorModel{}
+		if decodeErr := json.NewDecoder(resp.Body).Decode(&errorModel); decodeErr != nil || errorModel.Message == "" {
+			return nil, nil, errors.Errorf("response status code %d", resp.StatusCode)
+		}
+		return nil, &errorModel, nil
+	}
+	return handleScanResponseWithBody(resp, err, http.StatusCreated)
+}
+
 func handleProjectResponseWithNoBody(resp *http.Response, err error,
 	successStatusCode int) (*ErrorModel, error) {
 	if err != nil {

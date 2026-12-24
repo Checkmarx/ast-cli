@@ -188,10 +188,21 @@ const agentCodexVSCode = "Codex-VSCode"
 // agentCodexJetBrains is the telemetry agent label for Codex inside a JetBrains IDE.
 const agentCodexJetBrains = "Codex-JetBrains"
 
-// Codex host detection uses CX_CODEX_HOST (derived from rollout originator and
-// JetBrains markers for VS Code, JetBrains chat, or JetBrains terminal) or
-// CODEX_INTERNAL_ORIGINATOR_OVERRIDE (VS Code). Unknown hosts retain existing
-// scanning behaviour.
+// Where a Codex hook runs. Codex gives its hooks no documented client marker, so the host comes from two
+// undocumented signals, in this order:
+//
+//  1. CX_CODEX_HOST, set by the cx-devassist Codex plugin's hook scripts (hooks/cx_run.sh): "vscode" for the VS
+//     Code extension (read from "originator" in the first line of the session rollout that the hook payload's
+//     transcript_path points to), "jetbrains-chat" for a JetBrains AI chat (IJ_MCP_LAUNCH_ORIGIN=air-chat) and
+//     "jetbrains-terminal" for the JetBrains integrated terminal. Anything else is not VS Code or JetBrains. The
+//     plugin does this because the hook payload that reaches cx carries no transcript path.
+//  2. CODEX_INTERNAL_ORIGINATOR_OVERRIDE, which the Codex VS Code extension sets to "codex_vscode" on the
+//     app-server it starts; hooks inherit it. The terminal Codex does not have it.
+//
+// PLUGIN_ROOT cannot tell the hosts apart (every Codex host runs the plugin from ~/.codex/plugins/cache),
+// and neither can "source" in the rollout (the terminal and IntelliJ report "vscode" too), TERM_PROGRAM or
+// VSCODE_* (the integrated terminal sets them). Both signals are internal to Codex and may change in a
+// release, so anything unrecognised is NOT VS Code or JetBrains and keeps today's behaviour (always scan).
 const (
 	codexHostEnv           = "CX_CODEX_HOST"
 	codexOriginatorEnv     = "CODEX_INTERNAL_ORIGINATOR_OVERRIDE"
@@ -200,9 +211,11 @@ const (
 	codexJetBrainsTerminal = "jetbrains-terminal"
 )
 
-// CodexHost identifies VS Code and JetBrains (chat or terminal) via CX_CODEX_HOST,
-// falling back to CODEX_INTERNAL_ORIGINATOR_OVERRIDE for VS Code. Unknown values
-// map to HostCLI; if neither is set, HostUnknown preserves terminal behaviour.
+// CodexHost reports where this Codex hook runs:
+//   - CX_CODEX_HOST "vscode": HostVSCode; "jetbrains-chat" or "jetbrains-terminal": HostJetBrains. Any other
+//     value: HostCLI.
+//   - else CODEX_INTERNAL_ORIGINATOR_OVERRIDE "codex_vscode": HostVSCode. Any other value: HostCLI.
+//   - neither set: HostUnknown (terminal behaviour applies).
 func CodexHost() string {
 	if v := strings.ToLower(strings.TrimSpace(os.Getenv(codexHostEnv))); v != "" {
 		switch v {
