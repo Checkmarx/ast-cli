@@ -138,3 +138,5 @@ Project Link: [https://github.com/Checkmarx/ast-cli](https://github.com/Checkmar
 [license-url]: https://github.com/Checkmarx/ast-cli/blob/main/LICENSE
 
   
+
+<!-- scan check: no dependency changes -->
