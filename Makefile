@@ -4,6 +4,7 @@
 VERSION ?= $(shell git describe --tags --abbrev=0 2>/dev/null)
 WINRES_VERSION := $(shell v='$(VERSION)'; v=$$(echo "$$v" | sed -E 's/^v?([0-9]+\.[0-9]+\.[0-9]+).*/\1/'); echo "$$v" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$$' || echo 0.0.0)
 
+
 .PHONY:fmt vet build lint winres
 fmt:
 	go fmt ./...
