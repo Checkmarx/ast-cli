@@ -129,6 +129,7 @@ func TestPluginHostFromPlugin(t *testing.T) {
 	}
 }
 
+//nolint:goconst // test fixtures repeat values on purpose
 func TestTelemetryAgent(t *testing.T) {
 	cases := []struct {
 		name, agent, root, want string
