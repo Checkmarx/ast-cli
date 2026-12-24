@@ -208,3 +208,80 @@ func TestBelowThreshold_VSCodeDefaultsToHigh(t *testing.T) {
 		})
 	}
 }
+
+// useCodexHost sets the signals a Codex hook can carry: the host the plugin passes in CX_CODEX_HOST and
+// Codex's own originator variable. An empty value means "not set".
+func useCodexHost(t *testing.T, pluginHost, originator string) {
+	t.Helper()
+	t.Setenv("CX_CODEX_HOST", pluginHost)
+	t.Setenv("CODEX_INTERNAL_ORIGINATOR_OVERRIDE", originator)
+}
+
+func TestCxBeforeFileEdit_SelfHealingOff_Codex(t *testing.T) {
+	const off = "cx_schema_version=1\ncx_self_healing_enabled=false\n"
+	cases := []struct {
+		name, pluginHost, originator, ide string
+		wantBlock                         bool
+	}{
+		{"VS Code + OFF allows without scanning", "vscode", "", off, false},
+		{"VS Code (originator only) + OFF allows", "", "codex_vscode", off, false},
+		{"VS Code + ON scans", "vscode", "", "cx_self_healing_enabled=true\n", true},
+		{"VS Code + no IDE file allows (default OFF)", "vscode", "", "", false},
+		{"VS Code + unknown schema allows (default OFF)", "vscode", "", "cx_schema_version=2\ncx_self_healing_enabled=true\n", false},
+		{"JetBrains ignores the IDE file", "jetbrains", "", off, true},
+		{"terminal originator ignores the IDE file", "", "codex-tui", off, true},
+		{"no host signal ignores the IDE file", "", "", off, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resetHookGlobals(t)
+			useIDEConfig(t, tc.ide, "")
+			useCodexHost(t, tc.pluginHost, tc.originator)
+			kicsScanner = kicsFinding("HIGH")
+			v := cxBeforeFileEdit(kicsEdit(agenthooks.AgentCodex))
+			if v.Permit == tc.wantBlock {
+				t.Fatalf("Permit=%v, wantBlock=%v", v.Permit, tc.wantBlock)
+			}
+		})
+	}
+}
+
+func TestScannerOnAndThreshold_CodexVSCodeUsesIDEFile(t *testing.T) {
+	const ideKicsOff = "cx_schema_version=1\ncx_kics_scanner_enabled=false\n"
+	const ideLow = "cx_schema_version=1\ncx_severity_threshold=low\n"
+	const cliKicsOff = "cx_kics_scanner_enabled=false\n"
+
+	// In VS Code the IDE file decides, and the terminal file is ignored.
+	resetHookGlobals(t)
+	useIDEConfig(t, ideKicsOff, "")
+	useCodexHost(t, "vscode", "")
+	if scannerOn(agenthooks.AgentCodex, scannerconfig.KICS) {
+		t.Error("IDE file switches KICS off for Codex in VS Code")
+	}
+	resetHookGlobals(t)
+	useIDEConfig(t, "cx_schema_version=1\n", cliKicsOff)
+	useCodexHost(t, "vscode", "")
+	if !scannerOn(agenthooks.AgentCodex, scannerconfig.KICS) {
+		t.Error("terminal file must not apply to Codex in VS Code")
+	}
+	// The default threshold in VS Code is high: a medium finding is let through, a high one still blocks.
+	if !belowThreshold(agenthooks.AgentCodex, "Medium") || belowThreshold(agenthooks.AgentCodex, "High") {
+		t.Error("Codex in VS Code defaults to a high threshold")
+	}
+	resetHookGlobals(t)
+	useIDEConfig(t, ideLow, "")
+	useCodexHost(t, "vscode", "")
+	if belowThreshold(agenthooks.AgentCodex, "Low") {
+		t.Error("IDE file threshold=low filters nothing")
+	}
+	// Outside VS Code the IDE file is ignored: Codex follows the terminal file like every other agent.
+	resetHookGlobals(t)
+	useIDEConfig(t, ideLow, cliKicsOff)
+	useCodexHost(t, "jetbrains", "")
+	if scannerOn(agenthooks.AgentCodex, scannerconfig.KICS) {
+		t.Error("terminal file switches KICS off for Codex outside VS Code")
+	}
+	if !belowThreshold(agenthooks.AgentCodex, "Low") {
+		t.Error("IDE threshold=low must not apply outside VS Code; the high default filters Low")
+	}
+}

@@ -117,27 +117,85 @@ func ClaudeInVSCode() bool {
 	return ClaudeHost() == HostVSCode
 }
 
-// InVSCodeFor reports whether a hook of the given agent name runs inside VS Code. Only GitHub Copilot and
-// Claude Code have a VS Code mode; every other agent is never in VS Code.
+// codexAgent is the agent name the hook handlers use for Codex (see cx.agentToString).
+const codexAgent = "Codex"
+
+// agentCodexVSCode is the telemetry agent label for Codex inside VS Code. The terminal keeps "<agent>-cli".
+const agentCodexVSCode = "Codex-VSCode"
+
+// Where a Codex hook runs. Codex gives its hooks no documented client marker, so the host comes from two
+// undocumented signals, in this order:
+//
+//  1. CX_CODEX_HOST, set by the cx-devassist Codex plugin's hook scripts (hooks/cx_run.sh) after they read
+//     "originator" from the first line of the session rollout that the hook payload's transcript_path
+//     points to: "vscode" for the VS Code extension, anything else is not VS Code. The plugin does this
+//     because the hook payload that reaches cx carries no transcript path.
+//  2. CODEX_INTERNAL_ORIGINATOR_OVERRIDE, which the Codex VS Code extension sets to "codex_vscode" on the
+//     app-server it starts; hooks inherit it. The terminal Codex does not have it.
+//
+// PLUGIN_ROOT cannot tell the hosts apart (every Codex host runs the plugin from ~/.codex/plugins/cache),
+// and neither can "source" in the rollout (the terminal and IntelliJ report "vscode" too), TERM_PROGRAM or
+// VSCODE_* (the integrated terminal sets them). Both signals are internal to Codex and may change in a
+// release, so anything unrecognised is NOT VS Code and keeps today's behaviour (always scan).
+const (
+	codexHostEnv          = "CX_CODEX_HOST"
+	codexOriginatorEnv    = "CODEX_INTERNAL_ORIGINATOR_OVERRIDE"
+	codexVSCodeOriginator = "codex_vscode"
+)
+
+// CodexHost reports where this Codex hook runs:
+//   - CX_CODEX_HOST "vscode": HostVSCode. Any other value: HostCLI (not VS Code).
+//   - else CODEX_INTERNAL_ORIGINATOR_OVERRIDE "codex_vscode": HostVSCode. Any other value: HostCLI.
+//   - neither set: HostUnknown (terminal behaviour applies).
+func CodexHost() string {
+	if v := strings.ToLower(strings.TrimSpace(os.Getenv(codexHostEnv))); v != "" {
+		if v == HostVSCode {
+			return HostVSCode
+		}
+		return HostCLI
+	}
+	if v := strings.ToLower(strings.TrimSpace(os.Getenv(codexOriginatorEnv))); v != "" {
+		if v == codexVSCodeOriginator {
+			return HostVSCode
+		}
+		return HostCLI
+	}
+	return HostUnknown
+}
+
+// CodexInVSCode reports whether this Codex hook runs inside VS Code.
+func CodexInVSCode() bool {
+	return CodexHost() == HostVSCode
+}
+
+// InVSCodeFor reports whether a hook of the given agent name runs inside VS Code. Only GitHub Copilot,
+// Claude Code and Codex have a VS Code mode; every other agent is never in VS Code.
 func InVSCodeFor(agent string) bool {
 	switch agent {
 	case copilotAgent:
 		return InVSCode()
 	case claudeAgent:
 		return ClaudeInVSCode()
+	case codexAgent:
+		return CodexInVSCode()
+	default:
+		return false
 	}
-	return false
 }
 
 // TelemetryAgent is the telemetry `agent` value for an event from the given agent name: GitHub Copilot
-// inside VS Code is "Copilot-VSCode", Claude Code inside VS Code is "Claude-VSCode"; everything else keeps
-// "<agent>-cli".
+// inside VS Code is "Copilot-VSCode", Claude Code inside VS Code is "Claude-VSCode", Codex inside VS Code
+// is "Codex-VSCode"; everything else keeps "<agent>-cli".
 func TelemetryAgent(agent string) string {
 	if !InVSCodeFor(agent) {
 		return agent + cliAgentSuffix
 	}
-	if agent == claudeAgent {
+	switch agent {
+	case claudeAgent:
 		return agentClaudeVSCode
+	case codexAgent:
+		return agentCodexVSCode
+	default:
+		return agentVSCode
 	}
-	return agentVSCode
 }
