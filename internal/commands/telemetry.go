@@ -104,7 +104,7 @@ func runTelemetryAI(telemetryWrapper wrappers.TelemetryWrapper) func(*cobra.Comm
 		eventType = strings.ToLower(strings.TrimSpace(eventType))
 		subType, _ := cmd.Flags().GetString("sub-type")
 		agent, _ := cmd.Flags().GetString("agent")
-		agent = hooktelemetry.NormalizeAgent(agent)
+		agent = hooktelemetry.HostAgent(hooktelemetry.NormalizeAgent(agent))
 		if eventType == authenticationEventType && agent == "" {
 			return nil
 		}

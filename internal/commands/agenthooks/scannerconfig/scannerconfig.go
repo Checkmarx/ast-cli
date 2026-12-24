@@ -127,9 +127,9 @@ func ideProps(path string) (props map[string]string, ok bool) {
 	return props, true
 }
 
-// SelfHealingEnabled reports whether Checkmarx Self-Healing is on in VS Code. It is OFF only when the
-// VS Code state file is valid and cx_self_healing_enabled is a false-like value; a missing, unreadable
-// or unknown-schema file, a missing key or any other value means ON.
+// SelfHealingEnabled reports whether Checkmarx Self-Healing is on in VS Code. It is OFF BY DEFAULT: it is
+// on only when the VS Code state file is valid and sets cx_self_healing_enabled to anything but a
+// false-like value; a missing, unreadable, oversized or unknown-schema file or a missing key means OFF.
 func SelfHealingEnabled() bool {
 	return selfHealingIn(IDEPath())
 }
@@ -137,10 +137,10 @@ func SelfHealingEnabled() bool {
 func selfHealingIn(path string) bool {
 	props, ok := ideProps(path)
 	if !ok {
-		return true
+		return false
 	}
 	v, set := props[ideSelfHealingKey]
-	return !set || !isFalse(v)
+	return set && !isFalse(v)
 }
 
 // IDEEnabled is Enabled for events from VS Code: when the VS Code state file is valid its
