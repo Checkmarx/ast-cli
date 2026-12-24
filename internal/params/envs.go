@@ -97,5 +97,7 @@ const (
 	DisableASCALatestVersionEnv         = "DISABLE_ASCA_UPDATE"
 	DastEnvironmentsPathEnv             = "CX_DAST_ENVIRONMENTS_PATH"
 	ASCALocationEnv                     = "CX_ASCA_LOCATION"
+	ASCAEngineEnv                       = "CX_ASCA_ENGINE"
+	ASCAVigilPortEnv                    = "CX_ASCA_VIGIL_PORT"
 	OptionalFlagsEnv                    = "CX_OPTIONAL_FLAGS"
 )

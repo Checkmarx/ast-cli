@@ -62,7 +62,7 @@ func ValidateCustomASCAInstallation(vorpalLocation string) error {
 	if err := validateVorpalDirExist(vorpalLocation); err != nil {
 		return errors.Wrap(err, "Failed to validate ASCA custom location")
 	}
-	ASCAInstalled, _ := osinstaller.FileExists(filepath.Join(vorpalLocation, ascaconfig.Params.ExecutableFile))
+	ASCAInstalled, _ := osinstaller.FileExists(filepath.Join(vorpalLocation, ascaconfig.Active().ExecutableFile))
 	if !ASCAInstalled {
 		return errors.Errorf("No ASCA executable found in provided location: %s", vorpalLocation)
 	}
@@ -71,6 +71,7 @@ func ValidateCustomASCAInstallation(vorpalLocation string) error {
 }
 
 func CreateASCAScanRequest(ascaParams AscaScanParams, wrapperParams AscaWrappersParam) (*grpcs.ScanResult, error) {
+	logger.PrintIfVerbose("ASCA engine: " + ascaconfig.Engine())
 	var err error
 	if ascaParams.VorpalLocation == "" {
 		err = manageASCAInstallation(ascaParams, wrapperParams)
@@ -193,14 +194,14 @@ func buildAscaIgnoreMap(ignored []grpcs.AscaIgnoreFinding) map[string]bool {
 }
 
 func manageASCAInstallation(ascaParams AscaScanParams, ascaWrappers AscaWrappersParam) error {
-	ASCAInstalled, _ := osinstaller.FileExists(ascaconfig.Params.ExecutableFilePath())
+	ASCAInstalled, _ := osinstaller.FileExists(ascaconfig.Active().ExecutableFilePath())
 	if !ASCAInstalled || (ascaParams.ASCAUpdateVersion && strings.TrimSpace(strings.ToLower(viper.GetString(params.DisableASCALatestVersionKey))) != "true") {
 		logger.PrintIfVerbose("Ensuring ASCA is installed or is up to date")
 		if err := checkLicense(ascaParams.IsDefaultAgent, ascaWrappers); err != nil {
 			_ = ascaWrappers.ASCAWrapper.ShutDown()
 			return err
 		}
-		_, err := osinstaller.InstallOrUpgrade(&ascaconfig.Params, ascaWrappers.ASCAWrapper)
+		_, err := osinstaller.InstallOrUpgrade(ascaconfig.Active(), ascaWrappers.ASCAWrapper)
 		if err != nil {
 			return err
 		}
@@ -214,12 +215,12 @@ func findASCAPort() (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	viper.Set(params.ASCAPortKey, port)
+	viper.Set(ascaconfig.PortKey(), port)
 	configFilePath, err := configuration.GetConfigFilePath()
 	if err != nil {
 		logger.PrintfIfVerbose("Error getting config file path: %v", err)
 	}
-	err = configuration.SafeWriteSingleConfigKey(configFilePath, params.ASCAPortKey, port)
+	err = configuration.SafeWriteSingleConfigKey(configFilePath, ascaconfig.PortKey(), port)
 	if err != nil {
 		logger.PrintfIfVerbose("Error writing ASCA port to config file: %v", err)
 	}
@@ -293,9 +294,9 @@ func RunASCAEngine(port int, vorpalLocation string) error {
 	var cmd *exec.Cmd
 
 	if vorpalLocation != "" {
-		cmd = exec.Command(filepath.Join(vorpalLocation, ascaconfig.Params.ExecutableFile), args...)
+		cmd = exec.Command(filepath.Join(vorpalLocation, ascaconfig.Active().ExecutableFile), args...)
 	} else {
-		cmd = exec.Command(ascaconfig.Params.ExecutableFilePath(), args...)
+		cmd = exec.Command(ascaconfig.Active().ExecutableFilePath(), args...)
 	}
 
 	osinstaller.ConfigureIndependentProcess(cmd)
