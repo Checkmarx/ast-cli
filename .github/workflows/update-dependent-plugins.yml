@@ -209,6 +209,7 @@ jobs:
         uses: step-security/create-pull-request@50c103da2b9ca12cd5bc013fc6931051a5aa872b # v8.1.1
         with:
           token: ${{ steps.app-token.outputs.token }}
+          sign-commits: true  # the commit is created through the API as the App, so GitHub shows it as Verified
           path: homebrew-ast-cli
           base: main
           branch: feature/ast-cli-${{ inputs.tag }}
@@ -222,7 +223,13 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           PR_NUMBER: ${{ steps.create_pull_request.outputs.pull-request-number }}
-        run: gh pr merge "${PR_NUMBER}" --repo Checkmarx/homebrew-ast-cli --auto --squash
+          VERIFIED: ${{ steps.create_pull_request.outputs.pull-request-commits-verified }}
+        run: |
+          if [ "${VERIFIED}" = "false" ]; then
+            echo "::error::GitHub does not show the Homebrew PR commit as verified, so the PR cannot be squash-merged."
+            exit 1
+          fi
+          gh pr merge "${PR_NUMBER}" --repo Checkmarx/homebrew-ast-cli --auto --squash
 
       - name: Job summary
         env:
