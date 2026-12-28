@@ -385,25 +385,39 @@ func secretsApply(agent agenthooks.AgentID) bool {
 // scannerOn is scannerconfig.Enabled, limited to the agents the switches apply to. GitHub Copilot inside
 // VS Code takes the switches from the VS Code extension's IDE file instead, while that file is valid.
 func scannerOn(agent agenthooks.AgentID, s scannerconfig.Scanner) bool {
+	if host := ideHost(agent); host != "" {
+		return scannerconfig.IDEEnabledFor(host, s)
+	}
 	if !switchesApply(agent) {
 		return true
-	}
-	if agent == agenthooks.AgentCopilotCLI && hostenv.InVSCode() {
-		return scannerconfig.IDEEnabled(s)
 	}
 	return scannerconfig.Enabled(s)
 }
 
-// selfHealingOff reports whether this GitHub Copilot hook runs inside VS Code with the VS Code extension's
-// "Checkmarx Self-Healing" setting unticked (a valid IDE file saying cx_self_healing_enabled=false). The
-// file-write scans then stand down without telemetry; shell commands and prompts are handled as before.
-// The plugin's own hook scripts already stop before running cx in that case; this covers hooks that
-// call cx directly. A missing or invalid IDE file means on, and the terminal Copilot CLI never reads it.
+// ideHost identifies the IDE configuration used for Self-Healing. Only supported
+// VS Code and JetBrains integrations read IDE-specific onboarding files;
+// standalone CLIs, VS Code forks, and other agents retain their existing behavior.
+func ideHost(agent agenthooks.AgentID) string {
+	switch agent {
+	case agenthooks.AgentCopilotCLI:
+		return hostenv.IDEHostFor("Copilot")
+	case agenthooks.AgentClaude:
+		return hostenv.IDEHostFor("Claude")
+	case agenthooks.AgentCodex:
+		return hostenv.IDEHostFor("Codex")
+	default:
+		return ""
+	}
+}
+
+// selfHealingOff reports whether to skip IDE file-write scans when Self-Healing is disabled.
+// Missing or invalid IDE configuration defaults to off; standalone CLI and non-file-write operations are unaffected.
 func selfHealingOff(agent agenthooks.AgentID, hook string) bool {
-	if agent != agenthooks.AgentCopilotCLI || !hostenv.InVSCode() || scannerconfig.SelfHealingEnabled() {
+	host := ideHost(agent)
+	if host == "" || scannerconfig.SelfHealingEnabledFor(host) {
 		return false
 	}
-	logger.PrintfIfVerbose("hooks: copilot-cli %s allowed without scanning host=vscode skip_reason=self_healing_disabled", hook)
+	logger.PrintfIfVerbose("hooks: %s %s allowed without scanning host=%s skip_reason=self_healing_disabled", strings.ToLower(agentToString(agent)), hook, host)
 	return true
 }
 
@@ -419,22 +433,21 @@ func thresholdApplies(agent agenthooks.AgentID) bool {
 // defaults to high, so only high/critical findings still block until the developer configures a lower
 // threshold.
 func defaultThresholdRank(agent agenthooks.AgentID) int {
-	if !thresholdApplies(agent) {
+	if !thresholdApplies(agent) && ideHost(agent) == "" {
 		return scannerconfig.RankLow
 	}
 	return scannerconfig.RankHigh
 }
 
-// belowThreshold is scannerconfig.BelowThreshold, limited to the agents the threshold applies to. GitHub
-// Copilot inside VS Code has no threshold setting, so it uses the IDE file's threshold, defaulting per
-// defaultThresholdRank when unset.
+// belowThreshold is scannerconfig.BelowThreshold, limited to the agents the switches apply to. GitHub Copilot
+// and Claude Code inside an IDE use that IDE's threshold, defaulting per defaultThresholdRank when unset.
 func belowThreshold(agent agenthooks.AgentID, severity string) bool {
+	defaultRank := defaultThresholdRank(agent)
+	if host := ideHost(agent); host != "" {
+		return scannerconfig.IDEBelowThresholdFor(host, severity, defaultRank)
+	}
 	if !thresholdApplies(agent) {
 		return false
-	}
-	defaultRank := defaultThresholdRank(agent)
-	if agent == agenthooks.AgentCopilotCLI && hostenv.InVSCode() {
-		return scannerconfig.IDEBelowThreshold(severity, defaultRank)
 	}
 	return scannerconfig.BelowThreshold(severity, defaultRank)
 }
