@@ -9,6 +9,7 @@ import (
 
 	agenthooks "github.com/Checkmarx/ast-cx-hooks"
 	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/hooktelemetry"
+	"github.com/checkmarx/ast-cli/internal/commands/asca/ascaconfig"
 	"github.com/checkmarx/ast-cli/internal/params"
 	"github.com/checkmarx/ast-cli/internal/services"
 	"github.com/checkmarx/ast-cli/internal/services/realtimeengine/ignore"
@@ -68,7 +69,7 @@ func ScanFileEdit(ev *agenthooks.FileEditEvent, telemetryWrapper wrappers.Teleme
 
 	wrapperParams := services.AscaWrappersParam{
 		JwtWrapper:  wrappers.NewJwtWrapper(),
-		ASCAWrapper: grpcs.NewASCAGrpcWrapper(viper.GetInt(params.ASCAPortKey)),
+		ASCAWrapper: grpcs.NewASCAGrpcWrapper(viper.GetInt(ascaconfig.PortKey())),
 	}
 
 	ascaParams := services.AscaScanParams{

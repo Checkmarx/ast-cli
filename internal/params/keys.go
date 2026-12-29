@@ -92,5 +92,7 @@ var (
 	DisableASCALatestVersionKey         = strings.ToLower(DisableASCALatestVersionEnv)
 	DastEnvironmentsPathKey             = strings.ToLower(DastEnvironmentsPathEnv)
 	ASCALocationKey                     = strings.ToLower(ASCALocationEnv)
+	ASCAEngineKey                       = strings.ToLower(ASCAEngineEnv)
+	ASCAVigilPortKey                    = strings.ToLower(ASCAVigilPortEnv)
 	OptionalFlagsKey                    = strings.ToLower(OptionalFlagsEnv)
 )

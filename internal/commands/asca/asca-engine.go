@@ -3,6 +3,7 @@ package asca
 import (
 	"strings"
 
+	"github.com/checkmarx/ast-cli/internal/commands/asca/ascaconfig"
 	"github.com/checkmarx/ast-cli/internal/commands/util/printer"
 	commonParams "github.com/checkmarx/ast-cli/internal/params"
 	"github.com/checkmarx/ast-cli/internal/services"
@@ -43,7 +44,7 @@ func RunScanASCACommand(jwtWrapper wrappers.JWTWrapper) func(cmd *cobra.Command,
 			vorpalLocation = location
 		}
 
-		var port = viper.GetInt(commonParams.ASCAPortKey)
+		var port = viper.GetInt(ascaconfig.PortKey())
 		ASCAWrapper := grpcs.NewASCAGrpcWrapper(port)
 		ASCAParams := services.AscaScanParams{
 			FilePath:          fileSourceFlag,
