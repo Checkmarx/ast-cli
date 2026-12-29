@@ -1,6 +1,10 @@
 package hooktelemetry
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/checkmarx/ast-cli/internal/commands/agenthooks/hostenv"
+)
 
 // Canonical telemetry labels. Callers may pass them in any case; they are stored in this spelling.
 const (
@@ -10,6 +14,8 @@ const (
 	AgentGeminiCLI  = "Gemini-cli"
 	AgentCodexCLI   = "Codex-cli"
 	AgentCopilotVS  = "Copilot-VSCode"
+	AgentClaudeVS   = "Claude-VSCode"
+	AgentCodexVS    = "Codex-VSCode"
 )
 
 var canonicalAgents = map[string]string{
@@ -19,6 +25,26 @@ var canonicalAgents = map[string]string{
 	"gemini": AgentGeminiCLI, "gemini-cli": AgentGeminiCLI,
 	"codex": AgentCodexCLI, "codex-cli": AgentCodexCLI,
 	"copilot-vscode": AgentCopilotVS,
+	"claude-vscode":  AgentClaudeVS,
+	"codex-vscode":   AgentCodexVS,
+}
+
+// HostAgent upgrades a canonical "<Agent>-cli" label to "<Agent>-VSCode" when the running host is that
+// agent's VS Code extension, so an event sent by a command the agent runs from its shell (cx telemetry ai,
+// cx ignore-vulnerability) carries the same agent value as the events the hooks send. Any other label, and
+// any host that cannot be determined, is returned unchanged.
+func HostAgent(label string) string {
+	switch label {
+	case AgentClaudeCLI:
+		if hostenv.ClaudeInVSCode() {
+			return AgentClaudeVS
+		}
+	case AgentCodexCLI:
+		if hostenv.CodexInVSCode() {
+			return AgentCodexVS
+		}
+	}
+	return label
 }
 
 // KnownAgent returns the canonical telemetry agent label for name in any case ("claude-cli",

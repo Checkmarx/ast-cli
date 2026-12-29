@@ -63,7 +63,7 @@ func (s *ScansHTTPWrapper) Create(model *Scan) (*ScanResponseModel, *ErrorModel,
 		}
 
 		// Parse response
-		scanResp, errorModel, err = handleScanResponseWithBody(resp, err, http.StatusCreated)
+		scanResp, errorModel, err = handleScanCreateResponse(resp, err)
 		// Close response body explicitly after parsing
 		_ = resp.Body.Close()
 		if err != nil {

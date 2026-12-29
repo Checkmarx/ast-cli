@@ -1,4 +1,4 @@
-FROM checkmarx/bash:5.3-r15-180ae181803102@sha256:180ae18180310282a78f0e0940e1344ce7cdfaa95e102d21c9fae427cdd89b4e
+FROM checkmarx/bash:5.3-r15-e37a5ec59f1037@sha256:e37a5ec59f10376176f810489d9c3569f46bf5b54f880585ba3257c389f81109
 USER nonroot
 
 COPY cx /app/bin/cx 
