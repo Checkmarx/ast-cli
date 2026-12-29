@@ -173,7 +173,7 @@ const (
 const loginCredentialSaveFailed = "credential_save_failed"
 
 func completeAuthLogin(cmd *cobra.Command, telemetryWrapper wrappers.TelemetryWrapper, credential, accessToken, authMethod string) error {
-	err := persistLogin(cmd, credential)
+	err := persistLoginCredential(cmd, credential, authMethod == authMethodAPIKey)
 	sendLoginTelemetry(cmd, telemetryWrapper, accessToken, authMethod, err)
 	return err
 }
@@ -307,8 +307,23 @@ func connectionFlagsProvided(cmd *cobra.Command) bool {
 
 // persistLogin stores the credential without echoing it to stdout.
 func persistLogin(cmd *cobra.Command, credential string) error {
-	if err := credentialstore.Default().Store(context.Background(), credentialstore.CredentialAPIKey, credential); err != nil {
+	return persistLoginCredential(cmd, credential, false)
+}
+
+// persistLoginCredential stores the credential. userProvidedKey is true for
+// "--apikey" logins: that key is long-lived and must not be replaced by a
+// rotated refresh token, unlike the refresh token of a browser login.
+func persistLoginCredential(cmd *cobra.Command, credential string, userProvidedKey bool) error {
+	resolver := credentialstore.Default()
+	if err := resolver.Store(context.Background(), credentialstore.CredentialAPIKey, credential); err != nil {
 		return errors.Wrap(err, "failed to save login credential")
+	}
+	if userProvidedKey {
+		if err := resolver.MarkNoRotate(credentialstore.CredentialAPIKey, credential); err != nil {
+			return errors.Wrap(err, "failed to save login credential")
+		}
+	} else if err := resolver.ClearNoRotate(credentialstore.CredentialAPIKey); err != nil {
+		logger.PrintIfVerbose(fmt.Sprintf("failed to clear user-provided key marker: %v", err))
 	}
 	if !credentialstore.Default().StoresInConfigFile() {
 		if removeErr := credentialstore.Default().RemoveConfigFileEntry(credentialstore.CredentialAPIKey); removeErr != nil {
