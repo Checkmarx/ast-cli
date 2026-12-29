@@ -157,9 +157,13 @@ func engineNameResolution(engineName, fallBackDir string) (string, error) {
 		return "", errors.Errorf("unsupported container engine %q: expected %q or %q", engineName, engineDocker, enginePodman)
 	}
 
-	// First, try to find the engine in PATH (works when launched from terminal)
-	if _, err := exec.LookPath(engineName); err == nil {
-		return engineName, nil
+	// First, try to find the engine in PATH (works when launched from terminal).
+	// Return the absolute path LookPath found so every later command runs that exact
+	// binary instead of searching PATH again. LookPath returns an error (exec.ErrDot)
+	// for a match in a relative PATH entry such as ".", so a binary in the current
+	// directory is never used.
+	if enginePath, err := exec.LookPath(engineName); err == nil && filepath.IsAbs(enginePath) {
+		return enginePath, nil
 	}
 
 	// On Windows, we don't have fallback paths - the engine must be in PATH

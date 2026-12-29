@@ -473,7 +473,7 @@ func createExecutable(t *testing.T, tempDir, name string) string {
 func TestEngineName_Resolution_FoundInPATH(t *testing.T) {
 	tmpDir := t.TempDir()
 	// createExecutable writes docker.exe on Windows; LookPath still finds it for the bare name via PATHEXT.
-	_ = createExecutable(t, tmpDir, engineDocker)
+	expected := filepath.Join(tmpDir, createExecutable(t, tmpDir, engineDocker))
 	engineName := engineDocker
 	previousPath := os.Getenv("PATH")
 
@@ -485,8 +485,78 @@ func TestEngineName_Resolution_FoundInPATH(t *testing.T) {
 		_ = os.Setenv("PATH", previousPath)
 	}()
 	res, err := engineNameResolution(engineName, IacEnginePath)
-	if err != nil || res != engineName {
-		t.Fatalf("Expected enginename in return , got %v , err %d", res, err)
+	if err != nil || res != expected {
+		t.Fatalf("Expected absolute engine path %q, got %q, err %v", expected, res, err)
+	}
+}
+
+// The resolved engine must be the absolute path found on PATH, so later commands run
+// that exact binary rather than searching PATH again.
+func TestEngineNameResolution_ReturnsAbsolutePathFromPATH(t *testing.T) {
+	for _, engine := range []string{engineDocker, enginePodman} {
+		t.Run(engine, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			expected := filepath.Join(tmpDir, createExecutable(t, tmpDir, engine))
+			t.Setenv("PATH", tmpDir)
+
+			res, err := engineNameResolution(engine, IacEnginePath)
+			if err != nil {
+				t.Fatalf("expected %q to resolve, got error %v", engine, err)
+			}
+			if !filepath.IsAbs(res) {
+				t.Errorf("expected an absolute path, got %q", res)
+			}
+			if res != expected {
+				t.Errorf("expected %q, got %q", expected, res)
+			}
+		})
+	}
+}
+
+// The first matching PATH entry wins, as with any shell lookup.
+func TestEngineNameResolution_FirstPATHEntryWins(t *testing.T) {
+	first := t.TempDir()
+	second := t.TempDir()
+	expected := filepath.Join(first, createExecutable(t, first, engineDocker))
+	_ = createExecutable(t, second, engineDocker)
+	t.Setenv("PATH", first+string(os.PathListSeparator)+second)
+
+	res, err := engineNameResolution(engineDocker, IacEnginePath)
+	if err != nil || res != expected {
+		t.Fatalf("expected %q, got %q, err %v", expected, res, err)
+	}
+}
+
+// A docker binary in the current directory (for example the root of a cloned repository)
+// must never be picked up, even when PATH contains a relative entry such as ".".
+func TestEngineNameResolution_IgnoresBinaryInCurrentDirectory(t *testing.T) {
+	origGOOS := getOS
+	defer func() { getOS = origGOOS }()
+	getOS = func() string { return osWindows } // no fallback paths, so only the PATH lookup is exercised
+
+	repoDir := t.TempDir()
+	_ = createExecutable(t, repoDir, engineDocker)
+	t.Chdir(repoDir)
+
+	for _, pathValue := range []string{".", "", "." + string(os.PathListSeparator) + t.TempDir()} {
+		t.Run("PATH="+pathValue, func(t *testing.T) {
+			t.Setenv("PATH", pathValue)
+			res, err := engineNameResolution(engineDocker, "/fallback")
+			if err == nil {
+				t.Fatalf("expected the binary in the current directory to be ignored, got %q", res)
+			}
+		})
+	}
+}
+
+// IsEngineInstalled keeps working for an engine on PATH now that resolution returns an absolute path.
+func TestIsEngineInstalled_EngineOnPATH(t *testing.T) {
+	tmpDir := t.TempDir()
+	_ = createExecutable(t, tmpDir, engineDocker)
+	t.Setenv("PATH", tmpDir)
+
+	if !IsEngineInstalled(engineDocker) {
+		t.Error("IsEngineInstalled should be true for docker on PATH")
 	}
 }
 
