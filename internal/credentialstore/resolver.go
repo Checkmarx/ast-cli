@@ -131,6 +131,11 @@ func (r *Resolver) Rotate(ctx context.Context, credentialName, oldValue, newValu
 	if envValue(credentialName) != "" {
 		return false, nil
 	}
+	// A key the user set themselves stays valid on its own; replacing it with a
+	// refresh token that expires after idle hours would lock them out.
+	if r.isNoRotate(credentialName, oldValue) {
+		return false, nil
+	}
 	if r.policy == PolicyDisabled {
 		return r.rotateInConfigFile(credentialName, oldValue, newValue)
 	}
@@ -164,6 +169,18 @@ func (r *Resolver) Clear(ctx context.Context, credentialName string) error {
 		return ErrInvalidName
 	}
 	r.migrateLazily(ctx)
+	err := r.clearCredential(ctx, credentialName)
+	// Drop the marker only once the credential is gone (or was never there). If
+	// the delete failed the key is still stored and must stay protected.
+	if err == nil || errors.Is(err, ErrNotFound) {
+		if markerErr := r.ClearNoRotate(credentialName); markerErr != nil {
+			logger.PrintfIfVerbose("credentialstore: could not remove %s marker: %v", credentialName, markerErr)
+		}
+	}
+	return err
+}
+
+func (r *Resolver) clearCredential(ctx context.Context, credentialName string) error {
 	if r.policy == PolicyDisabled {
 		config, err := configfile.Load(r.filePath)
 		if err != nil {

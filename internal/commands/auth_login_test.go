@@ -551,3 +551,57 @@ func assertAPIKeyFailureEvent(t *testing.T, event *wrappers.DataForAITelemetry) 
 		t.Fatalf("unexpected login failure telemetry: %+v", event)
 	}
 }
+
+const noRotateMarkerKey = "cx_apikey_no_rotate"
+
+// An --apikey login stores a long-lived key, which must be marked so token
+// rotation never replaces it.
+func TestPersistLoginCredential_MarksUserProvidedKey(t *testing.T) {
+	_ = withTempConfigDir(t)
+	store := swapCredentialResolver(t)
+	cmd, _, _ := newBufferedCmd()
+
+	if err := persistLoginCredential(cmd, "user-api-key", true); err != nil {
+		t.Fatalf("persistLoginCredential failed: %v", err)
+	}
+
+	if got := store.Store[credentialstore.CredentialAPIKey]; got != "user-api-key" {
+		t.Errorf("expected key saved to credential store, got %q", got)
+	}
+	if got := readYamlKey(t, noRotateMarkerKey); got == "" || strings.Contains(got, "user-api-key") {
+		t.Errorf("expected a fingerprint marker that hides the key, got %q", got)
+	}
+}
+
+// A browser login stores a refresh token that must keep rotating, and clears a
+// marker left by an earlier --apikey login.
+func TestPersistLoginCredential_BrowserLoginClearsMarker(t *testing.T) {
+	_ = withTempConfigDir(t)
+	_ = swapCredentialResolver(t)
+	cmd, _, _ := newBufferedCmd()
+	if err := persistLoginCredential(cmd, "user-api-key", true); err != nil {
+		t.Fatalf("persistLoginCredential failed: %v", err)
+	}
+
+	if err := persistLogin(cmd, "browser-refresh-token"); err != nil {
+		t.Fatalf("persistLogin failed: %v", err)
+	}
+
+	if got := readYamlKey(t, noRotateMarkerKey); got != "" {
+		t.Errorf("expected marker cleared by browser login, got %q", got)
+	}
+}
+
+func TestCompleteAuthLogin_APIKeyMethodMarksKey(t *testing.T) {
+	_ = withTempConfigDir(t)
+	_ = swapCredentialResolver(t)
+	cmd, _, _ := newBufferedCmd()
+
+	if err := completeAuthLogin(cmd, mock.TelemetryMockWrapper{}, "user-api-key", "access", authMethodAPIKey); err != nil {
+		t.Fatalf("completeAuthLogin failed: %v", err)
+	}
+
+	if got := readYamlKey(t, noRotateMarkerKey); got == "" {
+		t.Error("expected --apikey login to write the marker")
+	}
+}

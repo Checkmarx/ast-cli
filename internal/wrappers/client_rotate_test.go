@@ -111,3 +111,17 @@ func TestExchangeAPIKeyWarnsButSucceedsWhenSaveFails(t *testing.T) {
 	assert.Contains(t, output.String(), "cx auth login")
 	assert.NotContains(t, output.String(), "new-refresh")
 }
+
+func TestExchangeAPIKeyKeepsUserProvidedKey(t *testing.T) {
+	resolver := installRotateResolver(t, "user-api-key")
+	assert.NoError(t, resolver.MarkNoRotate(credentialstore.CredentialAPIKey, "user-api-key"))
+	server := tokenServer(t, `{"access_token":"new-access","refresh_token":"new-refresh"}`, nil)
+
+	access, err := exchangeAPIKey("user-api-key", server.URL)
+
+	assert.NoError(t, err)
+	assert.Equal(t, "new-access", access)
+	stored, err := resolver.Resolve(context.Background(), credentialstore.CredentialAPIKey)
+	assert.NoError(t, err)
+	assert.Equal(t, "user-api-key", stored)
+}
