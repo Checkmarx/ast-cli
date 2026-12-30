@@ -1,11 +1,13 @@
 package credentialstore
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 
 	"github.com/checkmarx/ast-cli/internal/configfile"
+	"github.com/checkmarx/ast-cli/internal/logger"
 )
 
 const (
@@ -39,6 +41,53 @@ func (r *Resolver) MarkNoRotate(credentialName, value string) error {
 		return nil
 	}
 	return configfile.SetKey(r.filePath, noRotateKeyFor(credentialName), noRotateFingerprint(value))
+}
+
+// StoreUserProvided stores a credential the user supplied and marks it as
+// non-rotating. The marker is written first: a fingerprint for a value that was
+// not stored yet only matches that exact value, whereas a marker written after
+// the store could fail and leave a stored key that rotation then replaces. If
+// the store fails, the previous marker is restored so the credential that is
+// still stored keeps its protection.
+func (r *Resolver) StoreUserProvided(ctx context.Context, credentialName, value string) error {
+	if !IsValidCredentialName(credentialName) {
+		return ErrInvalidName
+	}
+	previous, hadPrevious := r.noRotateMarker(credentialName)
+	if err := r.MarkNoRotate(credentialName, value); err != nil {
+		return err
+	}
+	err := r.Store(ctx, credentialName, value)
+	if err != nil {
+		r.restoreNoRotate(credentialName, previous, hadPrevious)
+	}
+	return err
+}
+
+func (r *Resolver) noRotateMarker(credentialName string) (interface{}, bool) {
+	config, err := configfile.Load(r.filePath)
+	if err != nil {
+		return nil, false
+	}
+	marker, ok := config[noRotateKeyFor(credentialName)]
+	return marker, ok
+}
+
+// restoreNoRotate puts the marker back as it was; best effort, since it only
+// runs while another error is already being returned.
+func (r *Resolver) restoreNoRotate(credentialName string, previous interface{}, hadPrevious bool) {
+	if credentialName != CredentialAPIKey {
+		return
+	}
+	var err error
+	if hadPrevious {
+		err = configfile.SetKey(r.filePath, noRotateKeyFor(credentialName), previous)
+	} else {
+		err = r.ClearNoRotate(credentialName)
+	}
+	if err != nil {
+		logger.PrintfIfVerbose("credentialstore: could not restore %s marker: %v", credentialName, err)
+	}
 }
 
 // ClearNoRotate removes the marker, for a credential that rotation may replace again.

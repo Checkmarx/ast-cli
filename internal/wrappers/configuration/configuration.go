@@ -181,15 +181,12 @@ func setConfigProperty(propName, propValue string) error {
 			err = nil
 		}
 	} else {
-		err = resolver.Store(context.Background(), credentialName, propValue)
+		// A key set by hand is not an auth-login token; it is marked (before it is
+		// stored) so a rotated refresh token from IAM never replaces it.
+		err = resolver.StoreUserProvided(context.Background(), credentialName, propValue)
 	}
 	if err != nil {
 		return fmt.Errorf("storing %s: %w", propName, err)
-	}
-	// A key set by hand is not an auth-login token; mark it so a rotated refresh
-	// token from IAM never replaces it.
-	if err = resolver.MarkNoRotate(credentialName, propValue); err != nil {
-		return fmt.Errorf("marking %s as user-provided: %w", propName, err)
 	}
 	if !resolver.StoresInConfigFile() {
 		removePlaintextEntryQuietly(propName)

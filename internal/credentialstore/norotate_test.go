@@ -2,10 +2,13 @@ package credentialstore
 
 import (
 	"context"
+	"errors"
+	"path/filepath"
 	"testing"
 
 	"github.com/checkmarx/ast-cli/internal/configfile"
 	"github.com/stretchr/testify/assert"
+	"github.com/zalando/go-keyring"
 )
 
 func markerInFile(t *testing.T, resolver *Resolver) (interface{}, bool) {
@@ -92,4 +95,79 @@ func TestClearNoRotateWithoutMarkerIsNoOp(t *testing.T) {
 	resolver := newRotateResolver(t)
 	assert.NoError(t, resolver.ClearNoRotate(CredentialAPIKey))
 	assert.NoError(t, resolver.ClearNoRotate(CredentialClientSecret))
+}
+
+func newFailingStoreResolver(t *testing.T, storeErr error) *Resolver {
+	return NewResolver(filepath.Join(t.TempDir(), "checkmarxcli.yaml"), PolicyRequired, failingStore{err: storeErr})
+}
+
+func TestStoreUserProvidedMarksAndStoresKey(t *testing.T) {
+	resolver := newRotateResolver(t)
+	ctx := context.Background()
+
+	assert.NoError(t, resolver.StoreUserProvided(ctx, CredentialAPIKey, rotateOldToken))
+
+	assertStored(t, resolver, rotateOldToken)
+	saved, err := resolver.Rotate(ctx, CredentialAPIKey, rotateOldToken, rotateNewToken)
+	assert.NoError(t, err)
+	assert.False(t, saved)
+}
+
+func TestStoreUserProvidedDoesNotStoreWhenMarkerCannotBeWritten(t *testing.T) {
+	keyring.MockInit()
+	t.Cleanup(keyring.MockInit)
+	store := NewCredentialStore(CanonicalConfigPath(t.TempDir()))
+	missingDir := filepath.Join(t.TempDir(), "missing", "checkmarxcli.yaml")
+	resolver := NewResolver(missingDir, PolicyRequired, store)
+
+	err := resolver.StoreUserProvided(context.Background(), CredentialAPIKey, rotateOldToken)
+
+	assert.Error(t, err)
+	_, resolveErr := store.Get(context.Background(), CredentialAPIKey)
+	assert.ErrorIs(t, resolveErr, ErrNotFound)
+}
+
+func TestStoreUserProvidedRestoresPreviousMarkerWhenStoreFails(t *testing.T) {
+	resolver := newFailingStoreResolver(t, errors.New("keyring write failed"))
+	assert.NoError(t, resolver.MarkNoRotate(CredentialAPIKey, rotateOldToken))
+
+	err := resolver.StoreUserProvided(context.Background(), CredentialAPIKey, rotateNewToken)
+
+	assert.Error(t, err)
+	marker, ok := markerInFile(t, resolver)
+	assert.True(t, ok)
+	assert.Equal(t, noRotateFingerprint(rotateOldToken), marker)
+}
+
+func TestStoreUserProvidedLeavesNoMarkerWhenStoreFailsWithoutPrevious(t *testing.T) {
+	resolver := newFailingStoreResolver(t, errors.New("keyring write failed"))
+
+	err := resolver.StoreUserProvided(context.Background(), CredentialAPIKey, rotateNewToken)
+
+	assert.Error(t, err)
+	_, ok := markerInFile(t, resolver)
+	assert.False(t, ok)
+}
+
+func TestClearKeepsMarkerWhenDeleteFails(t *testing.T) {
+	resolver := newFailingStoreResolver(t, errors.New("keyring delete failed"))
+	assert.NoError(t, resolver.MarkNoRotate(CredentialAPIKey, rotateOldToken))
+
+	err := resolver.Clear(context.Background(), CredentialAPIKey)
+
+	assert.Error(t, err)
+	marker, ok := markerInFile(t, resolver)
+	assert.True(t, ok)
+	assert.Equal(t, noRotateFingerprint(rotateOldToken), marker)
+}
+
+func TestClearRemovesMarkerWhenCredentialWasNotFound(t *testing.T) {
+	resolver := newFailingStoreResolver(t, ErrNotFound)
+	assert.NoError(t, resolver.MarkNoRotate(CredentialAPIKey, rotateOldToken))
+
+	err := resolver.Clear(context.Background(), CredentialAPIKey)
+
+	assert.ErrorIs(t, err, ErrNotFound)
+	_, ok := markerInFile(t, resolver)
+	assert.False(t, ok)
 }

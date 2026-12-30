@@ -315,15 +315,20 @@ func persistLogin(cmd *cobra.Command, credential string) error {
 // rotated refresh token, unlike the refresh token of a browser login.
 func persistLoginCredential(cmd *cobra.Command, credential string, userProvidedKey bool) error {
 	resolver := credentialstore.Default()
-	if err := resolver.Store(context.Background(), credentialstore.CredentialAPIKey, credential); err != nil {
-		return errors.Wrap(err, "failed to save login credential")
-	}
+	ctx := context.Background()
 	if userProvidedKey {
-		if err := resolver.MarkNoRotate(credentialstore.CredentialAPIKey, credential); err != nil {
+		// Marked before it is stored, so a failed marker write never leaves an unmarked key.
+		if err := resolver.StoreUserProvided(ctx, credentialstore.CredentialAPIKey, credential); err != nil {
 			return errors.Wrap(err, "failed to save login credential")
 		}
-	} else if err := resolver.ClearNoRotate(credentialstore.CredentialAPIKey); err != nil {
-		logger.PrintIfVerbose(fmt.Sprintf("failed to clear user-provided key marker: %v", err))
+	} else {
+		if err := resolver.Store(ctx, credentialstore.CredentialAPIKey, credential); err != nil {
+			return errors.Wrap(err, "failed to save login credential")
+		}
+		// A stale marker cannot match the new token, so a failed clear is harmless.
+		if err := resolver.ClearNoRotate(credentialstore.CredentialAPIKey); err != nil {
+			logger.PrintIfVerbose(fmt.Sprintf("failed to clear user-provided key marker: %v", err))
+		}
 	}
 	if !credentialstore.Default().StoresInConfigFile() {
 		if removeErr := credentialstore.Default().RemoveConfigFileEntry(credentialstore.CredentialAPIKey); removeErr != nil {

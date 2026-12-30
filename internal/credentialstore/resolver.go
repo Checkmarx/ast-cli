@@ -169,9 +169,18 @@ func (r *Resolver) Clear(ctx context.Context, credentialName string) error {
 		return ErrInvalidName
 	}
 	r.migrateLazily(ctx)
-	if err := r.ClearNoRotate(credentialName); err != nil {
-		logger.PrintfIfVerbose("credentialstore: could not remove %s marker: %v", credentialName, err)
+	err := r.clearCredential(ctx, credentialName)
+	// Drop the marker only once the credential is gone (or was never there). If
+	// the delete failed the key is still stored and must stay protected.
+	if err == nil || errors.Is(err, ErrNotFound) {
+		if markerErr := r.ClearNoRotate(credentialName); markerErr != nil {
+			logger.PrintfIfVerbose("credentialstore: could not remove %s marker: %v", credentialName, markerErr)
+		}
 	}
+	return err
+}
+
+func (r *Resolver) clearCredential(ctx context.Context, credentialName string) error {
 	if r.policy == PolicyDisabled {
 		config, err := configfile.Load(r.filePath)
 		if err != nil {
